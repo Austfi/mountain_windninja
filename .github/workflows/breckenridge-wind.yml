@@ -1,0 +1,54 @@
+name: Breckenridge WindNinja
+on:
+  push:
+    branches: [ops/breckenridge-live]
+    paths: ['.github/workflows/breckenridge-wind.yml', 'operations/breckenridge/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: breckenridge-wind
+  cancel-in-progress: false
+jobs:
+  forecast:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Prepare wind model
+        run: |
+          python -m pip install numpy==2.2.6 rasterio==1.4.3 pyproj==3.7.1 requests==2.32.5
+          docker pull ghcr.io/austfi/mountain-windninja@sha256:4f27db2891f91335ca7d8c7fc4a16389348fcdfebf47ceac8d2fbf0c9278d2ca
+      - name: Confirm HRRR availability at the source
+        run: |
+          date -u
+          python - <<'PY'
+          from datetime import datetime,timezone,timedelta
+          import requests
+          now=datetime.now(timezone.utc)
+          for delay in (0,1,2,3):
+              dt=now-timedelta(hours=delay)
+              url=dt.strftime("https://noaa-hrrr-bdp-pds.s3.amazonaws.com/hrrr.%Y%m%d/conus/hrrr.t%Hz.wrfsfcf08.grib2.idx")
+              r=requests.get(url, timeout=20)
+              print(r.status_code, url)
+              if r.ok and ":UGRD:10 m above ground:" in r.text:
+                  print("Cycle available", dt.strftime("%Y%m%d%H"))
+                  break
+          else:
+              raise RuntimeError("No current HRRR files on primary endpoint")
+          PY
+      - name: Compute the hourly fields
+        if: hashFiles('operations/breckenridge/generate.py') != ''
+        run: python -u operations/breckenridge/generate.py --out public/data
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('public/data/latest.json') != ''
+        with:
+          name: breckenridge-wind
+          path: public/data/
+          if-no-files-found: error
+          retention-days: 3
