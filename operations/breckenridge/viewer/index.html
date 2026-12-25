@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#102e37">
-<title>Breckenridge mountain wind · WindNinja</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23102e37'/%3E%3Cpath fill='none' stroke='%239be5ce' stroke-width='2.6' d='M4 22 11 13l4 4 6-10 7 15M6 25h20'/%3E%3C/svg%3E">
+<title>Breckenridge · Mountain WindNinja</title>
 <link rel="stylesheet" href="./wind.css">
 <script defer src="./wind.js"></script>
 </head>
@@ -15,7 +16,7 @@
       <path d="M2 21 12 9l5 6L26 3l11 14M10 22l5-5 3 3 8-10 5 6"/>
       <path stroke="#9be5ce" d="M4 26h21c8 0 6-5 12-5M11 31h16c6 0 8-5 15-5"/>
     </svg>
-    <span>Mountain Wind</span>
+    <span>Mountain WindNinja</span>
     <span class="badge">Experimental</span>
   </div>
 </header>
@@ -91,10 +92,10 @@
     <p class="caution">Experimental terrain wind estimates. Gusts and sudden wind shifts can exceed these values. Check observations and official forecasts before making field decisions.</p>
     <details>
       <summary>Sources and methods</summary>
-      <p><a href="https://rapidrefresh.noaa.gov/hrrr/">NOAA HRRR</a> supplies the regional winds. <a href="https://www.firelab.org/project/windninja">WindNinja</a> adjusts the flow over local terrain using the <span id="solver">mass conservation</span> solver. Grid spacing describes the sampling interval. Actual accuracy depends on the weather and terrain.</p>
+      <p><a href="https://rapidrefresh.noaa.gov/hrrr/">NOAA HRRR</a> supplies the regional winds. <a href="https://www.firelab.org/project/windninja">WindNinja</a> adjusts the flow over local terrain using the <span id="solver">mass conservation</span> solver. The solver uses a single tree roughness setting across the domain and excludes diurnal slope winds. This can distort estimates above treeline. Grid spacing describes the sampling interval. Actual accuracy depends on the weather and terrain.</p>
       <p>Terrain shading and 100 m elevation contours come from the USGS 3DEP elevation grid used for this run. Colors show speed. Arrows point downwind. The readout gives the direction the wind comes from, clockwise from north. Named sites sample the nearest grid cell. Times use the Mountain time zone.</p>
-      <p>The map uses BreckWx coordinates for Horseshoe Bowl and Vista Haus, plus USGS locations for <a href="https://edits.nationalmap.gov/apps/gaz-domestic/public/summary/179626">Peak 6</a>, <a href="https://edits.nationalmap.gov/apps/gaz-domestic/public/summary/179627">Peak 7</a>, <a href="https://edits.nationalmap.gov/apps/gaz-domestic/public/summary/179628">Peak 8</a>, <a href="https://edits.nationalmap.gov/apps/gaz-domestic/public/summary/179647">Peak 9</a>, <a href="https://edits.nationalmap.gov/apps/gaz-domestic/public/summary/179648">Peak 10</a> and <a href="https://edits.nationalmap.gov/apps/gaz-domestic/public/summary/204681">Breckenridge</a>.</p>
-      <p>Forecasts are flagged stale four hours after initialization and expired after the last valid time. This page checks for new data every five minutes.</p>
+      <p>The map uses BreckWx coordinates for Horseshoe Bowl and Vista Haus, plus USGS locations for <a href="https://edits.nationalmap.gov/apps/gaz-domestic/public/summary/179626">Peak 6</a>, <a href="https://edits.nationalmap.gov/apps/gaz-domestic/public/summary/179627">Peak 7</a>, <a href="https://edits.nationalmap.gov/apps/gaz-domestic/public/summary/179628">Peak 8</a>, <a href="https://edits.nationalmap.gov/apps/gaz-domestic/public/summary/179647">Peak 9</a> and <a href="https://edits.nationalmap.gov/apps/gaz-domestic/public/summary/179648">Peak 10</a>.</p>
+      <p>Forecasts are flagged stale four hours after initialization and expired after the last valid time. The forecast job runs hourly. This page checks for new data every five minutes while open.</p>
       <a id="provenance" hidden>Run metadata (JSON)</a>
     </details>
   </section>

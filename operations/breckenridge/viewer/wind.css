@@ -121,7 +121,7 @@ details p{margin:8px 0}
 }
 @media(max-width:360px){
   #offset{display:none}
-  .badge{font-size:9px}
+  .mast{font-size:15px}.badge{font-size:9px}
   .steps{gap:3px}
   h1{font-size:22px}
   .key span{font-size:11px}

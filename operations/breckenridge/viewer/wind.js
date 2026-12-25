@@ -74,7 +74,7 @@ function position(d,x,y) {
 }
 function check(d) {
   const fail = () => { throw new Error('Invalid Breckenridge forecast'); };
-  if(!d || !Array.isArray(d.hours)||!d.hours.length||d.hours.length>48) fail();
+  if(!d || !Array.isArray(d.hours)||d.hours.length!==6||d.wind_units!=="m/s"||d.model!=="HRRR"||d.solver!=="mass_conservation"||d.row_order!=="north-to-south"||d.crs!=="EPSG:32613"||!Number.isFinite(d.x0)||!Number.isFinite(d.y0)||d.resolution_m!==100) fail();
   const size=d.width*d.height;
   const okShape=n=>Number.isInteger(n)&&n>=2&&n<=1000;
   const okArray=(xs,max)=>Array.isArray(xs)&&xs.length===size&&xs.every(x=>Number.isFinite(x)&&Math.abs(x)<max);
@@ -414,17 +414,26 @@ async function load(){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
   try{
     const url=new URL(FORECAST_URL,location.href);
-    url.searchParams.set('t',String(Date.now()));
+    url.searchParams.set('t',String(Math.floor(Date.now()/300000)));
     const res=await fetch(url,{cache:'no-store',signal:controller.signal,credentials:'omit'});
     if(!res.ok)throw new Error('Forecast unavailable ('+res.status+')');
     const d=check(await res.json());
     if(data&&(Date.parse(d.cycle)<Date.parse(data.cycle)||Date.parse(d.generated_at)<Date.parse(data.generated_at))){
       throw new Error('Older run received');
     }
-    if(!data||d.generated_at!==data.generated_at||d.cycle!==data.cycle)mount(d);
+    if(!data||d.generated_at!==data.generated_at||d.cycle!==data.cycle){
+      mount(d);
+      try{localStorage.setItem('breck-wind-last-good',JSON.stringify(d));}catch{/* Storage is optional. */}
+    }
     ageWarning='';
   }catch(error){
     console.warn('Wind forecast:',error.message);
+    if(!data){
+      try{
+        const cached=JSON.parse(localStorage.getItem('breck-wind-last-good'));
+        if(cached&&Date.now()-Date.parse(cached.generated_at)<86400000)mount(check(cached));
+      }catch{/* No saved forecast on this device. */}
+    }
     if(data)ageWarning='Could not refresh. The last complete run is still displayed.';
     else{
       $('state').textContent='Unavailable';$('state').dataset.tone='warning';
