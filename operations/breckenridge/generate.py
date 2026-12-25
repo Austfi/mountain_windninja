@@ -18,9 +18,11 @@ from rasterio.warp import reproject, Resampling
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-from verify_breck import STATIONS
+from concurrent.futures import ThreadPoolExecutor
+from landscape import build_landscape
+from verify_breck import STATIONS, IMAGE, FOAM_IMAGE
 
-IMAGE = "ghcr.io/austfi/mountain-windninja@sha256:fe9547cb3783781ac9e88be0829445c4c0f3c4d952533a62ee3b9226d85cb0e4"
+
 CENTER = (-106.101, 39.474)
 CRS = "EPSG:32613"
 UTM = Proj(CRS)
@@ -253,21 +255,21 @@ def ascii_grid(path, grid, transform):
     )
 
 
-def solve(root, valid, speed, direction):
-    name = valid.strftime("%Y%m%d%H")
+def solve(root, valid, speed, direction, momentum):
+    name = valid.strftime("%Y%m%d%H") + ("_momentum" if momentum else "_mass")
     run = root / name
     (run / "out").mkdir(parents=True)
+    (run / "landscape.tif").write_bytes((root / "landscape.tif").read_bytes())
     ascii_grid(run / "speed.asc", speed, PAD)
     ascii_grid(run / "dir.asc", direction, PAD)
-    cfg = f"""num_threads = {min(4, os.cpu_count() or 1)}
-elevation_file = /data/breck.tif
+    cfg = f"""num_threads = {min(2, os.cpu_count() or 1)}
+elevation_file = /data/{name}/landscape.tif
 initialization_method = griddedInitialization
 input_speed_grid = /data/{name}/speed.asc
 input_dir_grid = /data/{name}/dir.asc
 input_speed_units = mps
 input_wind_height = 10.0
 units_input_wind_height = m
-vegetation = trees
 diurnal_winds = false
 year = {valid.year}
 month = {valid.month}
@@ -277,7 +279,8 @@ minute = 0
 time_zone = UTC
 mesh_resolution = 100.0
 units_mesh_resolution = m
-momentum_flag = false
+momentum_flag = {str(momentum).lower()}
+{"number_of_iterations = 300" if momentum else ""}
 output_wind_height = 10.0
 units_output_wind_height = m
 output_speed_units = mph
@@ -289,20 +292,65 @@ write_shapefile_output = false
 output_path = /data/{name}/out
 """
     (run / "run.cfg").write_text(cfg)
-    subprocess.run(
-        [
-            "docker",
-            "run",
-            "--rm",
-            "-v",
-            f"{root}:/data",
-            IMAGE,
-            "WindNinja_cli",
-            f"/data/{name}/run.cfg",
-        ],
-        check=True,
-        timeout=480,
+    extra = ["-e", f"CPL_TMPDIR=/data/{name}"]
+    if momentum and SPATIAL:
+        extra += [
+            "-e",
+            "BRECK_Z0_ASC=/data/z0.asc",
+            "-e",
+            f"BRECK_Z0_AUDIT=/data/{name}/out/foam-wall",
+        ]
+    import time
+
+    t0 = time.monotonic()
+    cmd = [
+        "docker",
+        "run",
+        "--rm",
+        "--name",
+        "wnd-" + name,
+        "-v",
+        f"{root}:/data",
+        *extra,
+        FOAM_IMAGE if momentum else IMAGE,
+        "WindNinja_cli",
+        f"/data/{name}/run.cfg",
+    ]
+    try:
+        result = subprocess.run(
+            cmd,
+            timeout=950,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+        )
+    except subprocess.TimeoutExpired:
+        subprocess.run(["docker", "rm", "-f", "wnd-" + name], check=False)
+        raise
+    print(
+        name,
+        "wall seconds",
+        round(time.monotonic() - t0, 1),
+        result.returncode,
+        result.stdout[-1300:],
     )
+    if result.returncode or not list((run / "out").glob("*_vel.asc")):
+        print(result.stdout[-7000:])
+        for log in sorted(root.rglob("log.*"))[:8]:
+            print(log.name, log.read_text(errors="replace")[-650:])
+        raise RuntimeError("Missing or failed solver result " + name)
+    audit = []
+    if momentum and SPATIAL:
+        audit = [
+            json.loads(p.read_text())
+            for p in sorted((run / "out").glob("foam-wall.*.json"))
+        ]
+        print(name, "Ground wall audit", audit)
+        check(
+            audit and sum(item["faces"] for item in audit) > 0,
+            "No roughness wall report",
+        )
     (vel,) = list((run / "out").glob("*_vel.asc"))
     (ang,) = list((run / "out").glob("*_ang.asc"))
     check(
@@ -317,9 +365,9 @@ output_path = /data/{name}/out
             and np.isclose(s.transform.e, -100),
             f"Unexpected solver grid: {s.shape} {s.transform}",
         )
-        window = rio.windows.Window(
-            (s.width - 100) // 2, (s.height - 100) // 2, 100, 100
-        )
+        print(name, "native grid", s.shape, list(s.transform)[:6])
+        col, row = (~s.transform) * (CX - 5000, CY + 5000)
+        window = rio.windows.Window(round(col), round(row), 100, 100)
         t = s.window_transform(window)
         mph = s.read(1, window=window).astype(float)
         angle = a.read(1, window=window).astype(float)
@@ -333,34 +381,84 @@ output_path = /data/{name}/out
     y, x = np.indices(mph.shape)
     lon, lat = UTM(*(t * (x + 0.5, y + 0.5)), inverse=True)
     true = (angle + UTM.get_factors(lon, lat).meridian_convergence) % 360
-    return t, mph, true, sha(cfg.encode())
+    check(
+        t.almost_equals(from_origin(CX - 5000, CY + 5000, 100, 100)),
+        "Grid misalignment",
+    )
+    return t, mph, true, sha(cfg.encode()), audit
+
+
+SPATIAL = True
+
+
+def three_models(root, valid, url, spans, cycle, lead):
+    spd, ang, inputs = forcing(url, spans, cycle, lead)
+    print("Solving", stamp(valid), url)
+    mass = solve(root, valid, spd, ang, False)
+    momentum = solve(root, valid, spd, ang, True)
+    check(mass[0] == momentum[0], "Solvers disagree on grid geometry")
+    ref = station_forcing(spd, ang, mass[0])
+    return (valid, lead, url, inputs, ref, mass, momentum)
 
 
 def build(root, out, args):
     cycle, records = select(args)
     print("Selected", stamp(cycle))
-    subprocess.run(["docker", "pull", IMAGE], check=True, timeout=420)
-    version = subprocess.check_output(
-        ["docker", "run", "--rm", IMAGE, "WindNinja_cli", "--version"],
-        text=True,
-        timeout=60,
-    )
-    print(version)
-    check(
-        "WindNinja version: 4.0.0" in [s.strip() for s in version.splitlines()],
-        "Pinned binary is not the expected WindNinja 4.0.0 release",
-    )
+    versions = {}
+    for image in sorted({IMAGE, FOAM_IMAGE}):
+        subprocess.run(["docker", "pull", image], check=True, timeout=420)
+        version = subprocess.check_output(
+            ["docker", "run", "--rm", image, "WindNinja_cli", "--version"],
+            text=True,
+            timeout=60,
+        )
+        print(image, version)
+        check(
+            "WindNinja version: 4.0.0" in version.splitlines()
+            and "SCM version: f1ec520882ae50a08e5a3b251311aa7314e12443" in version,
+            "Version mismatch",
+        )
+        versions[image] = version.strip()
     z, dem_source = terrain(root)
+    landscape = build_landscape(root / "breck.tif", root / "landscape.tif")
+    print("Surface", landscape)
+    # Each runner has four logical CPUs. No job may mix cycles or reuse another hour's files.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = [
+            pool.submit(
+                three_models, root, cycle + lead * HOUR, url, spans, cycle, lead
+            )
+            for lead, url, spans in records
+        ]
+        results = [job.result() for job in jobs]
+    now = datetime.now(UTC)
+    for momentum in [False, True]:
+        image = FOAM_IMAGE if momentum else IMAGE
+        emit(
+            out / "momentum" if momentum else out,
+            cycle,
+            results,
+            momentum,
+            args.replay,
+            z,
+            dem_source,
+            landscape,
+            now,
+            versions[image],
+            image,
+        )
+
+
+def emit(
+    out, cycle, results, momentum, replay, z, dem_source, landscape, now, version, image
+):
     dest = out / "files"
     dest.mkdir(parents=True)
     hours = []
     trace = []
     grid = None
-    for lead, url, spans in records:
-        valid = cycle + lead * HOUR
-        print("Solving", stamp(valid), url)
-        spd, ang, inputs = forcing(url, spans, cycle, lead)
-        t, mph, direction, cfg_hash = solve(root, valid, spd, ang)
+    for valid, lead, url, inputs, ref, mass, foam in results:
+        t, mph, direction, cfg_hash, audit = foam if momentum else mass
         check(grid is None or t == grid, "Grid shifted between hours")
         grid = t
         prefix = f"breck_{cycle:%Y%m%d%H}_f{lead:02d}"
@@ -379,7 +477,8 @@ def build(root, out, args):
                 **detail,
                 source=url,
                 input_grids=inputs,
-                hrrr_at_cells=station_forcing(spd, ang, t),
+                hrrr_at_cells=ref,
+                ground_wall=audit,
                 config_sha256=cfg_hash,
                 speed_sha256=sha(vel.read_bytes()),
                 direction_sha256=sha(deg.read_bytes()),
@@ -409,8 +508,7 @@ def build(root, out, args):
     x0, y0 = grid * (0, 100)
     west, south = UTM(x0, y0, inverse=True)
     east, north = UTM(*(grid * (100, 0)), inverse=True)
-    now = datetime.now(UTC)
-    if not args.replay:
+    if not replay:
         check(
             cycle <= now < cycle + 6 * HOUR and valid > now,
             "Refusing stale or future cycle",
@@ -427,11 +525,12 @@ def build(root, out, args):
         resolution_m=100,
         height_m=10,
         bounds=dict(west=west, south=south, east=east, north=north),
-        solver="mass_conservation",
+        solver="momentum" if momentum else "mass_conservation",
         model="HRRR",
         windninja_version="4.0.0",
-        replay=args.replay,
-        vegetation="trees",
+        replay=replay,
+        vegetation="landfire_2025",
+        height_reference="above vegetation",
         wind_units="m/s",
         row_order="north-to-south",
     )
@@ -439,7 +538,13 @@ def build(root, out, args):
         dest / "provenance.json",
         dict(
             **metadata,
-            windninja_image=IMAGE,
+            windninja_image=image,
+            landscape=landscape,
+            openfoam=11 if momentum else None,
+            iteration_limit=300 if momentum else None,
+            ground_model=("breck-wall-v1" if SPATIAL else "native-mean")
+            if momentum
+            else "native-spatial",
             upstream_commit="f1ec520882ae50a08e5a3b251311aa7314e12443",
             cli_version=version.strip(),
             terrain=dem_source,

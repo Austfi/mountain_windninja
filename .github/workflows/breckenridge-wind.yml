@@ -1,20 +1,18 @@
 name: Breckenridge WindNinja
 on:
   push:
-    branches: [ops/breckenridge-live, main]
+    branches: [ops/breckenridge-dual]
     paths: ['.github/workflows/breckenridge-wind.yml', 'operations/breckenridge/**']
-  workflow_dispatch:
-  schedule:
-    - cron: '17 * * * *'
 permissions:
   contents: read
-concurrency:
-  group: breckenridge-wind
-  cancel-in-progress: false
 jobs:
-  forecast:
+  compare:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 36
+    strategy:
+      fail-fast: false
+      matrix:
+        cycle: ['2026122401','latest']
     steps:
       - uses: actions/checkout@v5
         with:
@@ -22,81 +20,35 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Install the pinned weather dependencies
-        run: python -m pip install numpy==2.2.6 rasterio==1.4.3 pyproj==3.7.1 requests==2.32.5
-      - name: Solve six hours from one NOAA cycle
-        run: python -u operations/breckenridge/generate.py --out public/data
-      - name: Validate grid pairs, directions, coverage and times
+      - name: Install dependencies and test scoring
+        working-directory: operations/breckenridge
         run: |
-          python operations/breckenridge/verify_breck.py public/data > public/data/summary.json
-          jq '{cycle,generated_at,vectors_checked,max_uv_error_mps,hours:[.hours[]|{valid_time,peaks}]}' public/data/summary.json
-      - uses: actions/upload-artifact@v4
-        with:
-          name: breckenridge-wind
-          path: public/data/
-          if-no-files-found: error
-          retention-days: 3
-      - name: Test the interactive map on phone and desktop
-        if: github.event_name == 'push'
+          python -m pip install numpy==2.2.6 rasterio==1.4.3 pyproj==3.7.1 requests==2.32.5
+          python -m unittest test_station_verify
+      - name: Run both solvers on one six-hour HRRR forecast
+        working-directory: operations/breckenridge
+        env:
+          CYCLE: ${{ matrix.cycle }}
         run: |
-          python -m pip install playwright==1.55.0
-          python -m playwright install chromium --only-shell
-          cd operations/breckenridge
-          python viewer_test.py viewer --data ../../public/data --screenshots ../../screens
-      - uses: actions/upload-artifact@v4
-        if: always() && github.event_name == 'push'
-        with:
-          name: browser-report
-          path: screens/
-          retention-days: 3
-          if-no-files-found: ignore
-  publish:
-    needs: forecast
-    if: github.repository == 'Austfi/mountain_windninja' && github.ref == 'refs/heads/main'
-    permissions:
-      contents: write
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v5
-        with:
-          name: breckenridge-wind
-          path: forecast-data
-      - name: Publish verified data separately from the source
-        run: bash operations/breckenridge/release.sh
-      - name: Record publication time for future verification
-        run: date -u +%FT%TZ > forecast-data/published_at_utc.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: paired-station-forecasts
-          path: |
-            forecast-data/summary.json
-            forecast-data/published_at_utc.txt
-            forecast-data/files/provenance.json
-          if-no-files-found: error
-          retention-days: 45
-  check-live:
-    needs: publish
-    if: github.event_name != 'schedule'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-      - name: Test the public forecast on desktop and mobile
+          flags=()
+          if [[ "$CYCLE" != latest ]]; then flags=(--replay --cycle "$CYCLE"); fi
+          python -u generate.py --out data "${flags[@]}"
+      - name: Check all 120000 wind vectors and compare with stations
+        working-directory: operations/breckenridge
+        env:
+          CYCLE: ${{ matrix.cycle }}
         run: |
-          python -m pip install playwright==1.55.0
-          python -m playwright install chromium --only-shell
-          python operations/breckenridge/viewer_test.py https://austfi.github.io/breckenridge-wind/ --screenshots deployed/
+          flags=()
+          if [[ "$CYCLE" != latest ]]; then flags=(--hindcast); fi
+          python verify_breck.py data "${flags[@]}"
+          if [[ "$CYCLE" != latest ]]; then
+            python station_verify.py --mass data/summary.json --momentum data/momentum/summary.json --hindcast --out data/verification.json --compact data/scorecard.json
+            jq '.scores.hindcast' data/scorecard.json
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: deployed-browser-report
-          path: deployed/
+          name: dual-${{ matrix.cycle }}
+          path: operations/breckenridge/data/
           retention-days: 3
-          if-no-files-found: ignore
+          if-no-files-found: warn

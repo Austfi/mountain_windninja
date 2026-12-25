@@ -8,7 +8,7 @@ import hashlib
 import json
 import math
 import re
-import sys
+import argparse
 from datetime import datetime, UTC, timedelta
 from pathlib import Path
 
@@ -29,6 +29,7 @@ STATIONS = {
     "CAHSB": (406119.6, 4370091.8, "Horseshoe Bowl"),
 }
 IMAGE = "ghcr.io/austfi/mountain-windninja@sha256:fe9547cb3783781ac9e88be0829445c4c0f3c4d952533a62ee3b9226d85cb0e4"
+FOAM_IMAGE = "ghcr.io/austfi/mountain-windninja@sha256:cc23af29db2e289c741f291ac567dbe51f3398ec4953aa97ea7ce71d184c95ad"
 HOUR = timedelta(hours=1)
 
 
@@ -84,33 +85,33 @@ def read_asc(path, expected, x, y):
     return cells
 
 
-def verify(root, previous=None):
+def verify(root, previous=None, *, momentum=False, replay=False):
     f = json.loads((root / "latest.json").read_text())
     p = json.loads((root / "files/provenance.json").read_text())
     for key, value in f.items():
         if key not in ("hours", "elevation"):
             require(p[key] == value, f"Manifest mismatch: {key}")
     expected = dict(
-        replay=False,
+        replay=replay,
         width=100,
         height=100,
         resolution_m=100,
         height_m=10,
         wind_units="m/s",
-        solver="mass_conservation",
+        solver="momentum" if momentum else "mass_conservation",
         model="HRRR",
         windninja_version="4.0.0",
-        vegetation="trees",
+        vegetation="landfire_2025",
         crs="EPSG:32613",
         row_order="north-to-south",
         center=[-106.101, 39.474],
     )
     require(
-        f["replay"] is False and all(f[k] == v for k, v in expected.items()),
+        f["replay"] is replay and all(f[k] == v for k, v in expected.items()),
         "Unexpected model/grid or replay",
     )
     require(
-        p["windninja_image"] == IMAGE
+        p["windninja_image"] == (FOAM_IMAGE if momentum else IMAGE)
         and p["upstream_commit"] == "f1ec520882ae50a08e5a3b251311aa7314e12443"
         and "WindNinja version: 4.0.0"
         in [s.strip() for s in p["cli_version"].splitlines()]
@@ -131,6 +132,26 @@ def verify(root, previous=None):
         "Bad USGS provenance",
     )
     require(len(f["hours"]) == len(p["hours"]) == 6, "Require six complete valid hours")
+    land = p["landscape"]
+    require(
+        land["product"] == "LANDFIRE 2025"
+        and land["resolution_m"] == 30
+        and land["bands"] == 8
+        and land["crs"] == "EPSG:32613"
+        and land["nodata_cells"] == 0
+        and land["source_sha256"]
+        == "faee96885e1cabc90cf8131f850c895ae6b3db9776825fe1956e07c374e3eebc"
+        and land["z0_sha256"]
+        == "1d9186e43079e143f7650b50fdde39a4e0904f714db39163e9c464c884f9e348"
+        and 0.59 < land["canopy_fraction"] < 0.61
+        and digest(land["sha256"]),
+        "Invalid vegetation or roughness inputs",
+    )
+    require(
+        p["ground_model"] == ("breck-wall-v1" if momentum else "native-spatial")
+        and (not momentum or (p["openfoam"] == 11 and p["iteration_limit"] == 300)),
+        "Wrong solver configuration",
+    )
     issue = time(f["cycle"])
     now = datetime.now(UTC)
     created = time(f["generated_at"])
@@ -138,7 +159,7 @@ def verify(root, previous=None):
         issue.minute == issue.second == 0
         and issue <= created
         and -timedelta(minutes=5) <= now - created < timedelta(minutes=90)
-        and now - issue < 6 * HOUR,
+        and (replay or now - issue < 6 * HOUR),
         "Invalid, old, or future publish timestamp",
     )
     if previous:
@@ -151,8 +172,11 @@ def verify(root, previous=None):
         )
     first = time(f["hours"][0]["valid_time"])
     require(
-        created - timedelta(minutes=90) <= first <= created + HOUR
-        and time(f["hours"][-1]["valid_time"]) >= now + 2 * HOUR,
+        replay
+        or (
+            created - timedelta(minutes=90) <= first <= created + HOUR
+            and time(f["hours"][-1]["valid_time"]) >= now + 2 * HOUR
+        ),
         "Insufficient current and future coverage",
     )
     z = f["elevation"]
@@ -227,6 +251,25 @@ def verify(root, previous=None):
                 and type(comp["grid_relative"]) is bool,
                 "Invalid input provenance",
             )
+        if momentum:
+            audit = source["ground_wall"]
+            require(
+                len(audit) == 2
+                and {d["rank"] for d in audit} == {0, 1}
+                and all(
+                    d["method"] == "breck-wall-v1"
+                    and d["solver"] == "incompressibleFluid"
+                    and d["ranks"] == 2
+                    and d["faces"] > 0
+                    and 0 < d["min_z0_m"] <= d["mean_z0_m"] <= d["max_z0_m"] <= 4
+                    for d in audit
+                )
+                and min(d["min_z0_m"] for d in audit)
+                < max(d["max_z0_m"] for d in audit),
+                "Cannot verify spatial roughness on momentum mesh",
+            )
+        else:
+            require(source["ground_wall"] == [], "Unexpected mass-solver wall report")
         grids = []
         for key, ext in [("speed", "vel"), ("direction", "ang")]:
             file = f"files/breck_{issue:%Y%m%d%H}_f{lead:02d}_{ext}.asc"
@@ -302,7 +345,16 @@ def verify(root, previous=None):
         status="pass",
         cycle=f["cycle"],
         generated_at=f["generated_at"],
-        description="Nearest 100 m forecast cells, 10 m AGL. No measured wind or gusts.",
+        description="Nearest 100 m cells, nominal height 10 m above the roughness elements. Model wind only.",
+        solver=f["solver"],
+        replay=replay,
+        windninja_version=f["windninja_version"],
+        ground_model=p["ground_model"],
+        vegetation=f["vegetation"],
+        height_m=f["height_m"],
+        height_reference=f["height_reference"],
+        windninja_image=p["windninja_image"],
+        landscape_sha256=land["sha256"],
         vectors_checked=60000,
         max_uv_error_mps=round(worst, 9),
         peaks=peaks,
@@ -311,10 +363,64 @@ def verify(root, previous=None):
     )
 
 
+def verify_pair(root, previous=None, replay=False):
+    mass = verify(root, previous, replay=replay)
+    foam = verify(root / "momentum", previous, momentum=True, replay=replay)
+    a, b = [
+        json.loads((p / "files/provenance.json").read_text())
+        for p in (root, root / "momentum")
+    ]
+    for key in (
+        "bounds",
+        "x0",
+        "y0",
+        "terrain",
+        "landscape",
+        "workflow_run",
+        "commit",
+        "cycle",
+        "generated_at",
+    ):
+        require(a[key] == b[key], "Inputs differ: " + key)
+    for m, n in zip(a["hours"], b["hours"], strict=True):
+        require(
+            all(
+                m[key] == n[key]
+                for key in (
+                    "input_grids",
+                    "source",
+                    "valid_time",
+                    "hrrr_at_cells",
+                    "lead",
+                )
+            ),
+            "Mismatched HRRR forcing",
+        )
+        require(
+            m["speed_sha256"] != n["speed_sha256"]
+            and m["config_sha256"] != n["config_sha256"],
+            "Solvers share results",
+        )
+    for path, obj in [(root, mass), (root / "momentum", foam)]:
+        (path / "summary.json").write_text(
+            json.dumps(obj, allow_nan=False, indent=2) + "\n"
+        )
+    return mass, foam
+
+
 if __name__ == "__main__":
-    require(
-        2 <= len(sys.argv) <= 3,
-        "Usage: python verify_breck.py public/data [previous/latest.json]",
+    parser = argparse.ArgumentParser()
+    parser.add_argument("root", type=Path)
+    parser.add_argument("previous", nargs="?", type=Path)
+    parser.add_argument("--hindcast", action="store_true")
+    args = parser.parse_args()
+    mass, foam = verify_pair(args.root, args.previous, args.hindcast)
+    print(
+        json.dumps(
+            dict(
+                cycle=mass["cycle"],
+                replay=args.hindcast,
+                vectors=mass["vectors_checked"] + foam["vectors_checked"],
+            )
+        )
     )
-    result = verify(*map(Path, sys.argv[1:]))
-    print(json.dumps(result, allow_nan=False, indent=2))
