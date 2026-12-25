@@ -6,6 +6,8 @@ The hourly job selects the newest single NOAA HRRR cycle for which all six requi
 
 ## Model
 
+This forecast uses the [4.0.0 stable release](https://github.com/firelab/windninja/releases/tag/4.0.0) built from commit f1ec520882ae50a08e5a3b251311aa7314e12443. The [dedicated CLI image](../windninja-4/Dockerfile) is separate from the legacy Herbie and OpenFOAM research environment. The forecast checks the image digest and the binary version, and includes them in every run’s provenance. To upgrade again, build the candidate with the WindNinja image workflow, pin its digest and release metadata in both generate.py and verify_breck.py, then confirm a full six-hour test before merging.
+
 * USGS 3DEP terrain, projected to UTM 13N on a 30 m grid. The default source is the n40w107 one-arcsecond tile. The fallback is the one-third-arcsecond tile.
 * NOAA HRRR 10 m U/V, bilinear interpolation of components and a grid-orientation check before converting to local directions. Six separate gridded WindNinja mass-conservation solves on the same 14.4 km domain. The viewer uses the interior 10 km square with 100 m cells.
 * Uniform tree roughness, diurnal winds disabled. This simplification can bias exposed alpine terrain. The product is experimental, especially in complex lee flow. The maps show model wind at 10 m AGL, without gusts. No station skill claim is made.

@@ -389,6 +389,7 @@ function mount(d){
   }));
   $('step').max=d.hours.length-1;
   $('play').disabled=$('step').disabled=d.hours.length<2;
+  $('model-version').textContent=d.windninja_version?' '+d.windninja_version:'';
   $('resolution').textContent=d.resolution_m+' m';
   $('height').textContent=d.height_m+' m';
   $('solver').textContent=String(d.solver||'mass_conservation').replaceAll('_',' ');

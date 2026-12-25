@@ -20,7 +20,7 @@ from urllib3.util.retry import Retry
 
 from verify_breck import STATIONS
 
-IMAGE = "ghcr.io/austfi/mountain-windninja@sha256:4f27db2891f91335ca7d8c7fc4a16389348fcdfebf47ceac8d2fbf0c9278d2ca"
+IMAGE = "ghcr.io/austfi/mountain-windninja@sha256:fe9547cb3783781ac9e88be0829445c4c0f3c4d952533a62ee3b9226d85cb0e4"
 CENTER = (-106.101, 39.474)
 CRS = "EPSG:32613"
 UTM = Proj(CRS)
@@ -259,7 +259,7 @@ def solve(root, valid, speed, direction):
     (run / "out").mkdir(parents=True)
     ascii_grid(run / "speed.asc", speed, PAD)
     ascii_grid(run / "dir.asc", direction, PAD)
-    cfg = f"""num_threads = 4
+    cfg = f"""num_threads = {min(4, os.cpu_count() or 1)}
 elevation_file = /data/breck.tif
 initialization_method = griddedInitialization
 input_speed_grid = /data/{name}/speed.asc
@@ -297,10 +297,7 @@ output_path = /data/{name}/out
             "-v",
             f"{root}:/data",
             IMAGE,
-            "bash",
-            "-lc",
-            'source /opt/openfoam9/etc/bashrc 2>/dev/null || true; exec WindNinja_cli "$1"',
-            "bash",
+            "WindNinja_cli",
             f"/data/{name}/run.cfg",
         ],
         check=True,
@@ -343,6 +340,16 @@ def build(root, out, args):
     cycle, records = select(args)
     print("Selected", stamp(cycle))
     subprocess.run(["docker", "pull", IMAGE], check=True, timeout=420)
+    version = subprocess.check_output(
+        ["docker", "run", "--rm", IMAGE, "WindNinja_cli", "--version"],
+        text=True,
+        timeout=60,
+    )
+    print(version)
+    check(
+        "WindNinja version: 4.0.0" in [s.strip() for s in version.splitlines()],
+        "Pinned binary is not the expected WindNinja 4.0.0 release",
+    )
     z, dem_source = terrain(root)
     dest = out / "files"
     dest.mkdir(parents=True)
@@ -422,6 +429,7 @@ def build(root, out, args):
         bounds=dict(west=west, south=south, east=east, north=north),
         solver="mass_conservation",
         model="HRRR",
+        windninja_version="4.0.0",
         replay=args.replay,
         vegetation="trees",
         wind_units="m/s",
@@ -432,6 +440,8 @@ def build(root, out, args):
         dict(
             **metadata,
             windninja_image=IMAGE,
+            upstream_commit="f1ec520882ae50a08e5a3b251311aa7314e12443",
+            cli_version=version.strip(),
             terrain=dem_source,
             forcing="10 m HRRR U/V, griddedInitialization",
             terrain_size_m=14400,

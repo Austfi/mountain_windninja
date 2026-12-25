@@ -1,5 +1,15 @@
 # Mountain WindNinja
 
+## Live Breckenridge forecast
+
+[Open the map](https://austfi.github.io/breckenridge-wind/) · [Run history](https://github.com/Austfi/mountain_windninja/actions/workflows/breckenridge-wind.yml) · [Operations and verification](operations/breckenridge/README.md)
+
+The hourly Breckenridge product runs **WindNinja 4.0.0** with gridded HRRR forcing. The [forecast container](operations/windninja-4/Dockerfile) is built from the official release, pinned by digest and checked against the binary version on every run. View the current [run metadata](https://github.com/Austfi/mountain_windninja/blob/breck-wind-data/files/provenance.json).
+
+## Research workflow
+
+The existing Herbie and OpenFOAM 9 research image below remains at 3.12.2 for reproducibility. The live forecast runs independently.
+
 Run [WindNinja](https://research.fs.usda.gov/firelab/products/dataandtools/windninja)
 from a Docker-based command line workflow. The wrapper downloads terrain, registers
 simulation domains, runs WindNinja inside a container, and writes Google Earth KMZ

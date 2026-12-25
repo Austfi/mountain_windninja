@@ -28,7 +28,7 @@ STATIONS = {
     "CABP8": (405169.9, 4369814.8, "Peak 8"),
     "CAHSB": (406119.6, 4370091.8, "Horseshoe Bowl"),
 }
-IMAGE = "ghcr.io/austfi/mountain-windninja@sha256:4f27db2891f91335ca7d8c7fc4a16389348fcdfebf47ceac8d2fbf0c9278d2ca"
+IMAGE = "ghcr.io/austfi/mountain-windninja@sha256:fe9547cb3783781ac9e88be0829445c4c0f3c4d952533a62ee3b9226d85cb0e4"
 HOUR = timedelta(hours=1)
 
 
@@ -99,6 +99,7 @@ def verify(root, previous=None):
         wind_units="m/s",
         solver="mass_conservation",
         model="HRRR",
+        windninja_version="4.0.0",
         vegetation="trees",
         crs="EPSG:32613",
         row_order="north-to-south",
@@ -110,6 +111,9 @@ def verify(root, previous=None):
     )
     require(
         p["windninja_image"] == IMAGE
+        and p["upstream_commit"] == "f1ec520882ae50a08e5a3b251311aa7314e12443"
+        and "WindNinja version: 4.0.0"
+        in [s.strip() for s in p["cli_version"].splitlines()]
         and p["speed_file_units"] == "mph"
         and p["direction_file_units"] == "meteorological degrees from true north"
         and p["component_frame"] == "earth-relative east and north"
