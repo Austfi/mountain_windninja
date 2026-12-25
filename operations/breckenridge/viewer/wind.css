@@ -131,3 +131,14 @@ details p{margin:8px 0}
   .eyebrow{letter-spacing:.7px}
   .status{top:-9px}
 }
+
+
+.models,.switch{display:flex;align-items:center}
+.models{justify-content:space-between;gap:6px;margin:0 0 14px}
+.switch{background:#e3ebe8;border-radius:12px;padding:3px;gap:3px}
+.switch button{min-height:38px;border:0;background:transparent;color:#365659}
+.switch button[aria-pressed=true]{background:var(--ink);color:#fff}
+.verify{padding:9px 0;font-weight:650;font-size:14px;text-decoration:none;white-space:nowrap}
+.verify:hover{text-decoration:underline}
+@media(max-width:390px){.switch button{font-size:13px;padding:0 10px}.verify{font-size:13px}}
+@media(max-width:340px){.switch button{padding:0 7px}.verify{font-size:12px}}

@@ -15,18 +15,19 @@ if [[ -n "$old" ]]; then
   git show "$old":latest.json > "$RUNNER_TEMP/prior-wind.json"
   args+=("$RUNNER_TEMP/prior-wind.json")
 fi
-python3 operations/breckenridge/verify_breck.py "${args[@]}" > forecast-data/summary.json
+python3 operations/breckenridge/verify_breck.py "${args[@]}"
 cycle=$(jq -er .cycle forecast-data/summary.json)
 [[ "$(jq -er .workflow_run forecast-data/files/provenance.json)" == "$GITHUB_RUN_ID" ]]
 echo "breckenridge-v1" > forecast-data/.windninja-output
 # A separate, new index holds only generated data. Historical runs are Actions artifacts.
 export GIT_INDEX_FILE="$RUNNER_TEMP/wind-index-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 git read-tree --empty
-git add --force -- forecast-data/.windninja-output forecast-data/latest.json forecast-data/summary.json forecast-data/files
+git add --force -- forecast-data/.windninja-output forecast-data/latest.json forecast-data/summary.json forecast-data/files forecast-data/momentum
 tree=$(git write-tree --prefix=forecast-data/)
 git config user.name 'github-actions[bot]'
 git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
 snapshot=$(git commit-tree "$tree" -m "Breckenridge WindNinja data $cycle (run $GITHUB_RUN_ID)")
 # Compare and swap the entire verified run. If another writer won, do not change its result.
 git push --force-with-lease="$dst:$old" origin "$snapshot:$dst"
+date -u +%FT%TZ > forecast-data/published_at_utc.txt
 echo "Published $snapshot for $cycle" | tee -a "$GITHUB_STEP_SUMMARY"

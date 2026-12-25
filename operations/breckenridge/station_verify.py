@@ -515,11 +515,13 @@ def main():
     )
     write_report(args.out, report)
     if args.compact:
-        recent = [
-            r
-            for kind in KINDS
-            for r in [r for r in report["pairs"] if r["kind"] == kind][-18:]
-        ]
+        recent = []
+        for kind in KINDS:
+            latest = {
+                (r["station"], r["valid_time"]): r
+                for r in report["pairs"] if r["kind"] == kind
+            }
+            recent.extend(list(latest.values())[-72:])
         refs = {run_key(r) for r in recent}
         runs = {k: v for k, v in report["runs"].items() if k in refs}
         write_report(

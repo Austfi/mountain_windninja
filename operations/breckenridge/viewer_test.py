@@ -36,6 +36,13 @@ def serve(target, data_dir):
         )
         assert edits == 1, "Cannot identify the forecast URL for --data"
         source = js.encode()
+        scores, edits = re.subn(
+            r"(?m)^const SCORE_URL = [^;]+;",
+            "const SCORE_URL = './data/scorecard.json';",
+            (root / "scores.js").read_text(),
+        )
+        assert edits == 1, "Cannot identify the verification URL"
+        scripts = {"/wind.js": source, "/scores.js": scores.encode()}
 
     class Handler(SimpleHTTPRequestHandler):
         def __init__(self, *args):
@@ -46,7 +53,8 @@ def serve(target, data_dir):
                 self.send_response(204)
                 self.end_headers()
                 return
-            if data_dir and urlsplit(self.path).path == "/wind.js":
+            if data_dir and urlsplit(self.path).path in scripts:
+                source = scripts[urlsplit(self.path).path]
                 self.send_response(200)
                 self.send_header("Content-Type", "text/javascript")
                 self.send_header("Content-Length", str(len(source)))
@@ -80,7 +88,7 @@ def check_view(page, url, mobile, screenshots):
             and not msg.location.get("url", "").endswith("/favicon.ico")
             and not (
                 "Failed to load resource" in msg.text
-                and urlsplit(msg.location.get("url", "")).path.endswith("/latest.json")
+                and urlsplit(msg.location.get("url", "")).path.endswith(("/latest.json", "/scorecard.json"))
             )
             else None
         ),
@@ -187,6 +195,23 @@ def check_view(page, url, mobile, screenshots):
     site = loc("#sites button").filter(has_text="Peak 6")
     activate(site)
     expect(loc("#place")).to_have_text(site.inner_text())
+    with page.expect_response(
+        lambda r: r.ok and urlsplit(r.url).path.endswith("/momentum/latest.json")
+    ) as alt:
+        activate(loc("#momentum"))
+    other = alt.value.json()
+    assert other["solver"] == "momentum" and other["vegetation"] == "landfire_2025"
+    assert data["cycle"] == other["cycle"] and data["generated_at"] == other["generated_at"]
+    assert data["hours"][0]["u"] != other["hours"][0]["u"]
+    expect(loc("#momentum")).to_have_attribute("aria-pressed", "true", timeout=15000)
+    expect(loc("#solver")).to_have_text("momentum")
+    expect(loc("#valid")).to_have_text(before)
+    expect(loc("a.particles")).to_have_attribute("href", re.compile("solver=momentum$"))
+    if screenshots:
+        page.screenshot(path=screenshots / f"{label}-momentum.png", full_page=True)
+    activate(loc("#mass"))
+    expect(loc("#mass")).to_have_attribute("aria-pressed", "true", timeout=15000)
+    expect(loc("#solver")).to_have_text("mass conservation")
     assert not errors, errors
     print(
         json.dumps(
@@ -207,6 +232,25 @@ def check_view(page, url, mobile, screenshots):
             )
         )
     )
+
+    with page.expect_response(
+        lambda r: r.ok and urlsplit(r.url).path.endswith("/scorecard.json")
+    ) as score:
+        activate(loc("a.verify"))
+    card = score.value.json()
+    expect(loc("#verification")).to_be_visible(timeout=15000)
+    for kind in ("forecast", "nowcast", "hindcast"):
+        loc("#kind").select_option(kind)
+        for sid in ("CABP6", "CABP8", "CAHSB", "all"):
+            loc("#station").select_option(sid)
+            if card["scores"][kind][sid]["n"]:
+                expect(loc("#scores tr")).to_have_count(3)
+                expect(loc("#counts")).to_contain_text(str(card["scores"][kind][sid]["n"]))
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+    expect(loc('#freshness [data-station="CABP8"]')).to_be_visible()
+    if screenshots:
+        page.screenshot(path=screenshots / f"{label}-scores.png", full_page=True)
+    assert not errors, errors
 
 
 def main():

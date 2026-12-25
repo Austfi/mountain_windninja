@@ -1,6 +1,11 @@
 'use strict';
 // Relative to index.html. A cross-origin replacement must allow GET from this site.
 const FORECAST_URL = 'https://raw.githubusercontent.com/Austfi/mountain_windninja/breck-wind-data/latest.json';
+let activeSolver=new URLSearchParams(location.search).get('solver')==='momentum'?'momentum':'mass';
+function fieldUrl(key){
+  const base=new URL(FORECAST_URL,location.href);
+  return key==='momentum'?new URL('momentum/latest.json',base):base;
+}
 const PERIOD = 3600000;
 const MPH = 3600 / 1609.344;
 const rad = Math.PI / 180;
@@ -72,9 +77,9 @@ function position(d,x,y) {
   }
   return [lon,lat];
 }
-function check(d) {
+function check(d,solver=activeSolver) {
   const fail = () => { throw new Error('Invalid Breckenridge forecast'); };
-  if(!d || !Array.isArray(d.hours)||d.hours.length!==6||d.wind_units!=="m/s"||d.model!=="HRRR"||d.solver!=="mass_conservation"||d.row_order!=="north-to-south"||d.crs!=="EPSG:32613"||!Number.isFinite(d.x0)||!Number.isFinite(d.y0)||d.resolution_m!==100) fail();
+  if(!d || !Array.isArray(d.hours)||d.hours.length!==6||d.wind_units!=="m/s"||d.model!=="HRRR"||d.solver!==(solver==='momentum'?'momentum':'mass_conservation')||d.replay!==false||d.vegetation!=='landfire_2025'||d.row_order!=="north-to-south"||d.crs!=="EPSG:32613"||!Number.isFinite(d.x0)||!Number.isFinite(d.y0)||d.resolution_m!==100) fail();
   const size=d.width*d.height;
   const okShape=n=>Number.isInteger(n)&&n>=2&&n<=1000;
   const okArray=(xs,max)=>Array.isArray(xs)&&xs.length===size&&xs.every(x=>Number.isFinite(x)&&Math.abs(x)<max);
@@ -396,14 +401,14 @@ function mount(d){
   const init=Date.parse(d.cycle);
   $('cycle').textContent='HRRR '+cycleText(init)+' initialized '+stamp(init);
   $('generated').textContent='WindNinja '+(d.windninja_version?d.windninja_version+' ':'')+'generated '+stamp(Date.parse(d.generated_at));
-  $('provenance').href=new URL('files/provenance.json',new URL(FORECAST_URL,location.href)).href;
+  $('provenance').href=new URL('files/provenance.json',fieldUrl(activeSolver)).href;
   $('provenance').hidden=false;
   const atTime=d.hours.findIndex(h=>h.valid_time===last);
   const next=d.hours.findIndex(h=>Date.parse(h.valid_time)>=Date.now());
   makeFrame=relief(d);
   view=null;
   series();
-  showStep(atTime>=0&&Date.parse(last)>=Date.now()?atTime:next<0?d.hours.length-1:next);
+  showStep(atTime>=0?atTime:next<0?d.hours.length-1:next);
   changeZoom(zoom);
   $('loading').hidden=true;$('forecast').hidden=false;
   resize();
@@ -416,7 +421,7 @@ async function forecastJSON(source,validate){
   const attempts=[raw];
   if(raw.hostname==='raw.githubusercontent.com'){
     const path=raw.pathname.split('/breck-wind-data/')[1];
-    if(path==='latest.json'||path==='files/provenance.json'){
+    if(['latest.json','momentum/latest.json','files/provenance.json','momentum/files/provenance.json'].includes(path)){
       const api=new URL(path,route);
       api.searchParams.set('ref','breck-wind-data');
       const retry=new URL(raw);
@@ -441,34 +446,50 @@ async function forecastJSON(source,validate){
   }
   throw last;
 }
-async function load(){
+function modelUI(){
+  for(const key of ['mass','momentum']){
+    $(key).setAttribute('aria-pressed',String(activeSolver===key));
+    $(key).disabled=loading;
+  }
+  const url=new URL(location.href);
+  if(activeSolver==='momentum')url.searchParams.set('solver','momentum');
+  else url.searchParams.delete('solver');
+  history.replaceState(null,'',url);
+  for(const link of document.querySelectorAll('a[href*="/particles/"]')){
+    link.href='https://austfi.github.io/breckenridge-wind/particles/'+(activeSolver==='momentum'?'?solver=momentum':'');
+  }
+}
+async function load(target=activeSolver){
+  if(typeof target!=='string')target=activeSolver;
   if(loading)return;
-  loading=true;
+  loading=true;modelUI();
+  if(target!==activeSolver)$('state').textContent='Loading';
   $('refresh').disabled=$('retry').disabled=true;
   try{
-    const url=new URL(FORECAST_URL,location.href);
+    const url=fieldUrl(target);
     url.searchParams.set('t',String(Math.floor(Date.now()/300000)));
     const d=await forecastJSON(url,obj=>{
-      const candidate=check(obj);
+      const candidate=check(obj,target);
       if(data&&(Date.parse(candidate.cycle)<Date.parse(data.cycle)||Date.parse(candidate.generated_at)<Date.parse(data.generated_at))){
         throw new Error('Older run received');
       }
       return candidate;
     });
-    if(!data||d.generated_at!==data.generated_at||d.cycle!==data.cycle){
+    if(!data||target!==activeSolver||d.generated_at!==data.generated_at||d.cycle!==data.cycle){
+      activeSolver=target;
       mount(d);
-      try{localStorage.setItem('breck-wind-last-good',JSON.stringify(d));}catch{/* Storage is optional. */}
+      try{localStorage.setItem('breck-paired-'+target,JSON.stringify(d));}catch{/* Storage is optional. */}
     }
     ageWarning='';
   }catch(error){
     console.warn('Wind forecast:',error.message);
     if(!data){
       try{
-        const cached=JSON.parse(localStorage.getItem('breck-wind-last-good'));
-        if(cached&&Date.now()-Date.parse(cached.generated_at)<86400000)mount(check(cached));
+        const cached=JSON.parse(localStorage.getItem('breck-paired-'+target));
+        if(cached&&Date.now()-Date.parse(cached.generated_at)<86400000){const parsed=check(cached,target);activeSolver=target;mount(parsed);}
       }catch{/* No saved forecast on this device. */}
     }
-    if(data)ageWarning='Could not refresh. The last complete run is still displayed.';
+    if(data)ageWarning=target!==activeSolver?'Could not switch solvers. The last complete '+activeSolver+' map is still displayed.':'Could not refresh. The last complete run is still displayed.';
     else{
       $('state').textContent='Unavailable';$('state').dataset.tone='warning';
       $('loading-title').textContent='Forecast unavailable';
@@ -476,7 +497,7 @@ async function load(){
       $('retry').hidden=false;
     }
   }finally{
-    loading=false;
+    loading=false;modelUI();
     $('refresh').disabled=$('retry').disabled=false;
     updateStatus();
   }
@@ -485,7 +506,8 @@ $('ramp').style.background='linear-gradient(to right,'+scale.join(',')+')';
 $('values').replaceChildren(...scale.map((_,i)=>{
   const el=document.createElement('span');el.textContent=(i*interval)+(i===scale.length-1?'+':'');return el;
 }));
-$('refresh').onclick=$('retry').onclick=load;
+for(const key of ['mass','momentum'])$(key).onclick=()=>load(key);
+$('refresh').onclick=$('retry').onclick=()=>load();
 new ResizeObserver(resize).observe($('plot'));
 setInterval(updateStatus,60000);
 setInterval(()=>{if(!document.hidden)load();},300000);

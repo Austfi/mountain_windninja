@@ -1,6 +1,6 @@
 # Breckenridge wind verification
 
-The comparison uses three independent samples at each forecast hour. WindNinja mass and momentum winds are taken from the same 100 m grid cell nearest each instrument. The HRRR comparison uses the horizontal forcing components interpolated to that cell before either terrain solve. HRRR keeps its original effective resolution. Only one shared HRRR input is allowed per pair.
+The comparison uses three paired model estimates at each forecast hour. WindNinja mass and momentum winds are taken from the same 100 m grid cell nearest each instrument. The HRRR comparison uses the horizontal forcing components interpolated to that cell before either terrain solve. HRRR keeps its original effective resolution. Only one shared HRRR input is allowed per pair.
 
 | Observation feed | Latitude | Longitude | Station elevation |
 | --- | --- | --- | --- |
@@ -32,4 +32,4 @@ All three alternatives use the same samples within each metric. Unavailable metr
 
 ## Operating the comparison
 
-Run `python station_verify.py --help` for input options. For each live issue, pass `--mass` and `--momentum` paths to their verified summaries, the actual successful publication timestamp with `--published-at`, the previous full archive with `--prior`, and a new `--out`. The first run needs no prior file. Use `--hindcast` instead of a publication time for replayed cases. Use `--refresh-only` with `--prior` and `--out` to recheck station availability without adding a run. The optional `--compact` scorecard retains all statistics and up to 18 recent pairs per category. Never use the compact file as the full archive. Run the offline tests with `python -m unittest test_station_verify`.
+Run `python station_verify.py --help` for input options. For each live issue, pass `--mass` and `--momentum` paths to their verified summaries, the actual successful publication timestamp with `--published-at`, the previous full archive with `--prior`, and a new `--out`. The first run needs no prior file. Use `--hindcast` instead of a publication time for replayed cases. Use `--refresh-only` with `--prior` and `--out` to recheck station availability without adding a run. The optional `--compact` scorecard retains all statistics and up to 72 recent pairs per category. Never use the compact file as the full archive. Run the offline tests with `python -m unittest test_station_verify`.
