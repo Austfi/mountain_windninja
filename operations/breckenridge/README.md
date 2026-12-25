@@ -12,6 +12,12 @@ The hourly job selects the newest single NOAA HRRR cycle for which all six requi
 * ASCII grid speed is in mph and direction is meteorological degrees from true north. Published components are earth-relative east and north in m/s. The browser converts to mph and draws arrows downwind. The point table reports direction from.
 * Embedded generation metadata, grid filenames and hashes link each forecast to the input files. The point values in summary.json sample the modeled cells at GNIS summits and reference station coordinates. They are not observations.
 
+## Compare forecasts
+
+Each published main-branch forecast saves a compact paired-station-forecasts artifact for 45 days. For each valid hour in summary.json, compare station_locations (WindNinja) and hrrr_at_same_cells (input HRRR) for CABP6, CABP8 and CAHSB. Both sample the same projected 100 m cell center nearest each station. The HRRR baseline interpolates the forcing vectors before the terrain solve. The input model retains its original effective resolution. Direction is omitted below 1 mph. Provenance retains the earth-relative HRRR vectors in m/s and the source cycle, lead and revision.
+
+For later verification, keep the first successful public issue for each cycle and lead, require publication before valid time and match to quality-controlled observations with documented sensor height and averaging period. Use published_at_utc.txt in the paired archive for the issue cutoff. Current and past hours that were already valid at release are ineligible as prospective forecasts.
+
 ## Operate and recover
 
 Use the **Breckenridge WindNinja** workflow on main to run manually. Disable this one workflow to pause updates. The model job can only read repository contents. A separate publishing job checks the data again, compares its times with the previous run and updates only the dedicated machine-generated breck-wind-data branch.

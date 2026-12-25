@@ -65,6 +65,17 @@ jobs:
           path: forecast-data
       - name: Publish verified data separately from the source
         run: bash operations/breckenridge/release.sh
+      - name: Record publication time for future verification
+        run: date -u +%FT%TZ > forecast-data/published_at_utc.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paired-station-forecasts
+          path: |
+            forecast-data/summary.json
+            forecast-data/published_at_utc.txt
+            forecast-data/files/provenance.json
+          if-no-files-found: error
+          retention-days: 45
   check-live:
     needs: publish
     if: github.event_name != 'schedule'

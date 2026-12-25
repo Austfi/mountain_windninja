@@ -18,6 +18,8 @@ from rasterio.warp import reproject, Resampling
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+from verify_breck import STATIONS
+
 IMAGE = "ghcr.io/austfi/mountain-windninja@sha256:4f27db2891f91335ca7d8c7fc4a16389348fcdfebf47ceac8d2fbf0c9278d2ca"
 CENTER = (-106.101, 39.474)
 CRS = "EPSG:32613"
@@ -216,6 +218,31 @@ def forcing(url, spans, cycle, lead):
     return speed, direction, meta
 
 
+def station_forcing(speed, direction, grid):
+    """Interpolate HRRR vectors at the exact centers of the WindNinja comparison cells."""
+    values = {}
+    for name, (east, north, _) in STATIONS.items():
+        col, row = ~grid * (east, north)
+        x, y = grid * (int(col) + 0.5, int(row) + 0.5)
+        px, py = ~PAD * (x, y)
+        i, j = int(px - 0.5), int(py - 0.5)
+        dx, dy = px - i - 0.5, py - j - 0.5
+        tiles = np.s_[j : j + 2, i : i + 2]
+        weights = np.outer([1 - dy, dy], [1 - dx, dx])
+        yy, xx = np.indices((2, 2))
+        lon, lat = UTM(*(PAD * (xx + i + 0.5, yy + j + 0.5)), inverse=True)
+        a = np.radians(
+            direction[tiles] + UTM.get_factors(lon, lat).meridian_convergence
+        )
+        m = -speed[tiles] * weights
+        u, v = float(np.sum(m * np.sin(a))), float(np.sum(m * np.cos(a)))
+        check(np.isfinite([u, v]).all(), "Bad HRRR reference vector")
+        values[name] = dict(
+            index=int(row) * 100 + int(col), u_mps=round(u, 5), v_mps=round(v, 5)
+        )
+    return values
+
+
 def ascii_grid(path, grid, transform):
     rows, cols = grid.shape
     x, y = transform * (0, rows)
@@ -345,6 +372,7 @@ def build(root, out, args):
                 **detail,
                 source=url,
                 input_grids=inputs,
+                hrrr_at_cells=station_forcing(spd, ang, t),
                 config_sha256=cfg_hash,
                 speed_sha256=sha(vel.read_bytes()),
                 direction_sha256=sha(deg.read_bytes()),

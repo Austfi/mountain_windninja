@@ -250,7 +250,7 @@ def verify(root, previous=None):
         require(err <= 0.000075, f"Raster/vector mismatch at lead {lead}: {err} m/s")
         worst = max(err, worst)
 
-        def sample(points):
+        def sample(points, speeds=speeds, angles=angles):
             return {
                 name: dict(
                     mph=round(speeds[d["index"]], 2),
@@ -261,6 +261,21 @@ def verify(root, previous=None):
                 for name, d in points.items()
             }
 
+        baseline = {}
+        for name, site in stations.items():
+            ref = source["hrrr_at_cells"][name]
+            u, v = ref["u_mps"], ref["v_mps"]
+            mps = math.hypot(u, v)
+            require(
+                ref["index"] == site["index"] and 0 <= mps < 120,
+                "Invalid HRRR reference sample",
+            )
+            baseline[name] = dict(
+                mph=round(mps / 0.44704, 2),
+                from_deg_true=round(math.degrees(math.atan2(-u, -v)) % 360, 1) % 360
+                if mps >= 0.44704
+                else None,
+            )
         hours.append(
             dict(
                 valid_time=h["valid_time"],
@@ -272,6 +287,7 @@ def verify(root, previous=None):
                 ),
                 peaks=sample(peaks),
                 station_locations=sample(stations),
+                hrrr_at_same_cells=baseline,
             )
         )
     require(
