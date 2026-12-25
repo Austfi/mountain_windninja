@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#102e37">
+<title>Breckenridge mountain wind · WindNinja</title>
+<link rel="stylesheet" href="./wind.css">
+<script defer src="./wind.js"></script>
+</head>
+<body>
+<header>
+  <div class="shell mast">
+    <svg width="44" height="33" viewBox="0 0 44 33" aria-hidden="true" class="logo" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M2 21 12 9l5 6L26 3l11 14M10 22l5-5 3 3 8-10 5 6"/>
+      <path stroke="#9be5ce" d="M4 26h21c8 0 6-5 12-5M11 31h16c6 0 8-5 15-5"/>
+    </svg>
+    <span>Mountain Wind</span>
+    <span class="badge">Experimental</span>
+  </div>
+</header>
+<main class="shell">
+  <div class="title">
+    <div>
+      <h1>Breckenridge</h1>
+      <p class="meta">WindNinja · <span id="resolution">100 m</span> grid · <span id="height">10 m</span> above ground</p>
+    </div>
+    <div class="status"><span id="state" role="status">Checking</span>
+      <button id="refresh" class="icon" aria-label="Refresh forecast" title="Refresh forecast"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v6h-6M19 9A7.6 7.6 0 1 0 19 16"/></svg></button>
+    </div>
+  </div>
+  <div id="notice" role="alert" hidden></div>
+  <section id="loading">
+    <h2 id="loading-title">Loading wind forecast…</h2>
+    <p id="loading-text">Checking for the latest complete run.</p>
+    <button id="retry" hidden>Try again</button>
+  </section>
+  <noscript>This map needs JavaScript to display forecast data.</noscript>
+  <div class="workbench" id="forecast" hidden>
+    <section class="mapCard" aria-label="Wind forecast map">
+      <div class="timebox">
+        <div><div id="date" class="eyebrow"></div><strong id="valid"></strong><span id="offset"></span></div>
+        <div class="steps">
+          <button class="icon" id="prev" aria-label="Previous forecast hour"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button>
+          <button class="icon" id="play" aria-label="Play forecast hours" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="playing" d="M9 6v12M15 6v12"/><path class="paused" d="m8 5 11 7L8 19Z" fill="currentColor"/></svg></button>
+          <button class="icon" id="next" aria-label="Next forecast hour"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+        </div>
+      </div>
+      <div class="scrub">
+        <input type="range" id="step" aria-label="Forecast hour" min="0" max="0" value="0" step="1">
+        <div id="ticks" aria-hidden="true"></div>
+      </div>
+      <div class="plot" id="plot">
+        <canvas id="map" tabindex="0" aria-label="Wind speed and direction. Tap to inspect the nearest cell or use the arrow keys to move one cell. Use the location list below to inspect named sites."></canvas>
+        <div class="north" aria-hidden="true">N<svg width="15" height="20" viewBox="0 0 16 21"><path fill="white" d="M8 0 16 20 8 16 0 20Z"/><path fill="#78959b" d="M8 0 8 16 0 20Z"/></svg></div>
+        <span id="scale"></span>
+        <div class="zoom">
+          <button id="plus" class="icon" aria-label="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg></button>
+          <button id="minus" class="icon" aria-label="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+        </div>
+      </div>
+      <div class="legend">
+        <div class="key"><strong>Wind speed <span>(mph)</span></strong><span>Arrows show flow <b>toward</b></span></div>
+        <div class="ramp" id="ramp"></div><div id="values"></div>
+      </div>
+    </section>
+    <aside>
+      <section class="point">
+        <div class="eyebrow">Point forecast</div>
+        <div class="lead">
+          <div><h2 id="place"></h2><p class="meta" id="coords"></p></div>
+          <div class="compass" aria-hidden="true"><small>N</small>
+            <svg id="pointer" viewBox="0 0 64 64"><path d="M32 10 43 36 32 29 21 36Z" fill="currentColor"/><path d="M32 27v24" stroke="currentColor" stroke-width="5" stroke-linecap="round"/></svg>
+          </div>
+        </div>
+        <div class="reading" aria-live="polite" aria-atomic="true">
+          <div><strong id="speed"></strong> mph</div><div id="bearing"></div>
+        </div>
+        <div id="sites" aria-label="Locations"></div>
+        <p class="hint">Tap the map to inspect a grid cell. Zoom in and drag to explore.</p>
+      </section>
+      <section class="hours">
+        <div class="key"><h2>Hourly wind</h2><span>mph · from</span></div>
+        <div id="series"></div>
+      </section>
+    </aside>
+  </div>
+  <section class="info">
+    <p id="cycle"></p>
+    <p id="generated"></p>
+    <p class="caution">Experimental terrain wind estimates. Gusts and sudden wind shifts can exceed these values. Check observations and official forecasts before making field decisions.</p>
+    <details>
+      <summary>Sources and methods</summary>
+      <p><a href="https://rapidrefresh.noaa.gov/hrrr/">NOAA HRRR</a> supplies the regional winds. <a href="https://www.firelab.org/project/windninja">WindNinja</a> adjusts the flow over local terrain using the <span id="solver">mass conservation</span> solver. Grid spacing describes the sampling interval. Actual accuracy depends on the weather and terrain.</p>
+      <p>Terrain shading and 100 m elevation contours come from the USGS 3DEP elevation grid used for this run. Colors show speed. Arrows point downwind. The readout gives the direction the wind comes from, clockwise from north. Named sites sample the nearest grid cell. Times use the Mountain time zone.</p>
+      <p>The map uses BreckWx coordinates for Horseshoe Bowl and Vista Haus, plus USGS locations for <a href="https://edits.nationalmap.gov/apps/gaz-domestic/public/summary/179626">Peak 6</a>, <a href="https://edits.nationalmap.gov/apps/gaz-domestic/public/summary/179627">Peak 7</a>, <a href="https://edits.nationalmap.gov/apps/gaz-domestic/public/summary/179628">Peak 8</a>, <a href="https://edits.nationalmap.gov/apps/gaz-domestic/public/summary/179647">Peak 9</a>, <a href="https://edits.nationalmap.gov/apps/gaz-domestic/public/summary/179648">Peak 10</a> and <a href="https://edits.nationalmap.gov/apps/gaz-domestic/public/summary/204681">Breckenridge</a>.</p>
+      <p>Forecasts are flagged stale four hours after initialization and expired after the last valid time. This page checks for new data every five minutes.</p>
+      <a id="provenance" hidden>Run metadata (JSON)</a>
+    </details>
+  </section>
+</main>
+</body>
+</html>

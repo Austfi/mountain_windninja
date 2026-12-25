@@ -1,9 +1,11 @@
 name: Breckenridge WindNinja
 on:
   push:
-    branches: [ops/breckenridge-live]
+    branches: [ops/breckenridge-live, main]
     paths: ['.github/workflows/breckenridge-wind.yml', 'operations/breckenridge/**']
   workflow_dispatch:
+  schedule:
+    - cron: '17 * * * *'
 permissions:
   contents: read
 concurrency:
@@ -12,43 +14,54 @@ concurrency:
 jobs:
   forecast:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
-      - name: Prepare wind model
-        run: |
-          python -m pip install numpy==2.2.6 rasterio==1.4.3 pyproj==3.7.1 requests==2.32.5
-          docker pull ghcr.io/austfi/mountain-windninja@sha256:4f27db2891f91335ca7d8c7fc4a16389348fcdfebf47ceac8d2fbf0c9278d2ca
-      - name: Confirm HRRR availability at the source
-        run: |
-          date -u
-          python - <<'PY'
-          from datetime import datetime,timezone,timedelta
-          import requests
-          now=datetime.now(timezone.utc)
-          for delay in (0,1,2,3):
-              dt=now-timedelta(hours=delay)
-              url=dt.strftime("https://noaa-hrrr-bdp-pds.s3.amazonaws.com/hrrr.%Y%m%d/conus/hrrr.t%Hz.wrfsfcf08.grib2.idx")
-              r=requests.get(url, timeout=20)
-              print(r.status_code, url)
-              if r.ok and ":UGRD:10 m above ground:" in r.text:
-                  print("Cycle available", dt.strftime("%Y%m%d%H"))
-                  break
-          else:
-              raise RuntimeError("No current HRRR files on primary endpoint")
-          PY
-      - name: Compute the hourly fields
-        if: hashFiles('operations/breckenridge/generate.py') != ''
+          python-version: '3.12'
+      - name: Install the pinned weather dependencies
+        run: python -m pip install numpy==2.2.6 rasterio==1.4.3 pyproj==3.7.1 requests==2.32.5
+      - name: Solve six hours from one NOAA cycle
         run: python -u operations/breckenridge/generate.py --out public/data
+      - name: Validate grid pairs, directions, coverage and times
+        run: |
+          python operations/breckenridge/verify_breck.py public/data > public/data/summary.json
+          jq '{cycle,generated_at,vectors_checked,max_uv_error_mps,hours:[.hours[]|{valid_time,peaks}]}' public/data/summary.json
       - uses: actions/upload-artifact@v4
-        if: hashFiles('public/data/latest.json') != ''
         with:
           name: breckenridge-wind
           path: public/data/
           if-no-files-found: error
           retention-days: 3
+      - name: Test the interactive map on phone and desktop
+        if: github.event_name == 'push'
+        run: |
+          python -m pip install playwright==1.55.0
+          python -m playwright install chromium --only-shell
+          cd operations/breckenridge
+          python viewer_test.py viewer --data ../../public/data --screenshots ../../screens
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name == 'push'
+        with:
+          name: browser-report
+          path: screens/
+          retention-days: 3
+          if-no-files-found: ignore
+  publish:
+    needs: forecast
+    if: github.repository == 'Austfi/mountain_windninja' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ops/breckenridge-live')
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: breckenridge-wind
+          path: forecast-data
+      - name: Publish verified data separately from the source
+        run: bash operations/breckenridge/release.sh
