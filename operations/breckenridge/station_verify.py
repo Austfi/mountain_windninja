@@ -10,9 +10,11 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 import gzip
+from http.client import HTTPException
 import json
 import math
 from pathlib import Path
+import re
 from statistics import fmean
 import sys
 import time
@@ -71,7 +73,7 @@ def download(sid, directory=None):
             if buf.startswith(b"\x1f\x8b"):
                 buf = gzip.decompress(buf)
             return json.loads(buf)
-        except (ValueError, OSError, EOFError):
+        except (ValueError, OSError, EOFError, HTTPException):
             if attempt == 2:
                 raise
             time.sleep(2**attempt)
@@ -150,7 +152,16 @@ def station_series(sid, data, now):
 def retrieve(sid, directory):
     try:
         return station_series(sid, download(sid, directory), datetime.now(UTC))
-    except (ValueError, TypeError, OSError, KeyError, EOFError, OverflowError) as exc:
+    except (
+        ValueError,
+        TypeError,
+        OSError,
+        KeyError,
+        EOFError,
+        OverflowError,
+        HTTPException,
+        AttributeError,
+    ) as exc:
         print(f"{sid} unavailable ({type(exc).__name__})", file=sys.stderr)
         name, lat, lon = STATIONS[sid]
         return (
@@ -188,7 +199,34 @@ def pair_models(mass, momentum, publication, now):
     """A null publication is reserved for explicitly requested retrospective runs."""
     start = utc(mass["cycle"])
     require(start == hour(start) and start <= now, "Invalid cycle")
-    for summary in (mass, momentum):
+    for summary, solver, surface in (
+        (mass, "mass_conservation", "native-spatial"),
+        (momentum, "momentum", "breck-wall-v1"),
+    ):
+        require(
+            summary["solver"] == solver and summary["ground_model"] == surface,
+            "Unexpected solver or ground model",
+        )
+        require(
+            summary["replay"] is (publication is None),
+            "Replay flag and verification mode disagree",
+        )
+        require(
+            summary["windninja_version"] == "4.0.0"
+            and summary["vegetation"] == "landfire_2025"
+            and summary["height_m"] == 10
+            and summary["height_reference"] == "above vegetation",
+            "Incompatible model version, vegetation or wind height",
+        )
+        require(
+            re.fullmatch(
+                r"ghcr\.io/austfi/mountain-windninja@sha256:[a-f0-9]{64}",
+                summary["windninja_image"],
+            )
+            and re.fullmatch(r"[a-f0-9]{64}", summary["landscape_sha256"])
+            and summary["landscape_sha256"] == mass["landscape_sha256"],
+            "Bad image reference or inconsistent landscape",
+        )
         require(summary.get("status") == "pass", "Unverified forecast")
         require(utc(summary["cycle"]) == start, "Mismatched cycles")
         created = utc(summary["generated_at"])
@@ -331,12 +369,38 @@ def by_station(rows):
     }
 
 
-def compile_report(new, prior, feeds, now):
+def run_metadata(mass, momentum):
+    fields = (
+        "generated_at",
+        "solver",
+        "replay",
+        "windninja_version",
+        "vegetation",
+        "ground_model",
+        "height_m",
+        "height_reference",
+        "windninja_image",
+        "landscape_sha256",
+    )
+    return {
+        name: {k: summary[k] for k in fields}
+        for name, summary in (("mass", mass), ("momentum", momentum))
+    }
+
+
+def run_key(pair):
+    return pair["cycle"] + "/" + (pair["published_at"] or "hindcast")
+
+
+def compile_report(new, prior, feeds, now, metadata=None):
     if prior is not None:
         require(
             prior["schema_version"] == 1 and not prior.get("compact"),
             "Bad prior archive",
         )
+    provenance = (prior or {}).get("runs", {}).copy()
+    if new and metadata:
+        provenance.setdefault(run_key(new[0]), metadata)
     unique = {}
     for pair in (prior or {}).get("pairs", []) + new:
         dt = utc(pair["valid_time"])
@@ -362,6 +426,7 @@ def compile_report(new, prior, feeds, now):
     for row in pairs:
         status, sample, reason = reconcile(row, feeds[row["station"]], now)
         row.update(status=status, observed=sample, reason=reason)
+    retained = {run_key(row) for row in pairs}
     scores, leads = {}, {}
     for kind in KINDS:
         group = [row for row in pairs if row["kind"] == kind]
@@ -379,6 +444,7 @@ def compile_report(new, prior, feeds, now):
         "stations": {sid: feed[0] for sid, feed in feeds.items()},
         "scores": scores,
         "by_lead": leads,
+        "runs": {key: val for key, val in provenance.items() if key in retained},
         "pairs": pairs,
         "method": {
             "observations": "BreckWx, Vail Resorts via Synoptic Data",
@@ -423,6 +489,7 @@ def main():
     )
     args = p.parse_args()
     prior = json.loads(args.prior.read_bytes()) if args.prior else None
+    metadata = None
     if args.refresh_only:
         if not prior or args.mass or args.momentum:
             p.error("--refresh-only requires --prior and no model inputs")
@@ -430,12 +497,10 @@ def main():
     else:
         if not args.mass or not args.momentum:
             p.error("--mass and --momentum are required together")
-        pairs = pair_models(
-            json.loads(args.mass.read_bytes()),
-            json.loads(args.momentum.read_bytes()),
-            args.published_at,
-            datetime.now(UTC),
-        )
+        mass = json.loads(args.mass.read_bytes())
+        momentum = json.loads(args.momentum.read_bytes())
+        pairs = pair_models(mass, momentum, args.published_at, datetime.now(UTC))
+        metadata = run_metadata(mass, momentum)
     if args.compact and args.compact.resolve() == args.out.resolve():
         p.error("The full archive and compact scorecard must have different paths")
     with ThreadPoolExecutor(max_workers=3) as pool:
@@ -446,7 +511,7 @@ def main():
             )
         )
     report = compile_report(
-        pairs, prior, feeds, datetime.now(UTC).replace(microsecond=0)
+        pairs, prior, feeds, datetime.now(UTC).replace(microsecond=0), metadata
     )
     write_report(args.out, report)
     if args.compact:
@@ -455,7 +520,11 @@ def main():
             for kind in KINDS
             for r in [r for r in report["pairs"] if r["kind"] == kind][-18:]
         ]
-        write_report(args.compact, {**report, "compact": True, "pairs": recent})
+        refs = {run_key(r) for r in recent}
+        runs = {k: v for k, v in report["runs"].items() if k in refs}
+        write_report(
+            args.compact, {**report, "compact": True, "pairs": recent, "runs": runs}
+        )
     print(
         json.dumps(
             {

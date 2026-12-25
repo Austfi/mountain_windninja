@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        cycle: ['2026122401','latest']
+        cycle: ['2026122307','2026122313','2026122319','2026122401']
     steps:
       - uses: actions/checkout@v5
         with:
@@ -24,7 +24,7 @@ jobs:
         working-directory: operations/breckenridge
         run: |
           python -m pip install numpy==2.2.6 rasterio==1.4.3 pyproj==3.7.1 requests==2.32.5
-          python -m unittest test_station_verify
+          python -m unittest check_landscape test_station_verify
       - name: Run both solvers on one six-hour HRRR forecast
         working-directory: operations/breckenridge
         env:

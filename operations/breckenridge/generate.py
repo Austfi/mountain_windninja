@@ -313,8 +313,12 @@ output_path = /data/{name}/out
         f"{root}:/data",
         *extra,
         FOAM_IMAGE if momentum else IMAGE,
-        "WindNinja_cli",
-        f"/data/{name}/run.cfg",
+        "bash",
+        "-c",
+        'WindNinja_cli "$1/run.cfg"; rc=$?; chown -R "$2" "$1" || exit 1; exit "$rc"',
+        "breck",
+        f"/data/{name}",
+        f"{os.getuid()}:{os.getgid()}",
     ]
     try:
         result = subprocess.run(
@@ -430,7 +434,12 @@ def build(root, out, args):
             )
             for lead, url, spans in records
         ]
-        results = [job.result() for job in jobs]
+        try:
+            results = [job.result() for job in jobs]
+        except Exception:
+            for job in jobs:
+                job.cancel()
+            raise
     now = datetime.now(UTC)
     for momentum in [False, True]:
         image = FOAM_IMAGE if momentum else IMAGE

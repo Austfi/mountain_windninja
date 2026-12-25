@@ -14,9 +14,19 @@ def point(speed=10, bearing=359):
     return {"mph": speed, "from_deg_true": bearing}
 
 
-def summary(base=T, speed=10):
+def summary(base=T, speed=10, *, foam=False, replay=False):
     return {
         "status": "pass",
+        "solver": "momentum" if foam else "mass_conservation",
+        "ground_model": "breck-wall-v1" if foam else "native-spatial",
+        "height_m": 10,
+        "height_reference": "above vegetation",
+        "replay": replay,
+        "vegetation": "landfire_2025",
+        "windninja_version": "4.0.0",
+        "windninja_image": "ghcr.io/austfi/mountain-windninja@sha256:"
+        + ("2" if foam else "1") * 64,
+        "landscape_sha256": "a" * 64,
         "cycle": sv.iso(base),
         "generated_at": sv.iso(base + H / 2),
         "hours": [
@@ -58,7 +68,7 @@ class ValidationTests(unittest.TestCase):
         self.feeds = {
             s: sv.station_series(s, fake_station(s), NOW) for s in sv.STATIONS
         }
-        self.pairs = sv.pair_models(summary(), summary(speed=13), T + H, NOW)
+        self.pairs = sv.pair_models(summary(), summary(speed=13, foam=True), T + H, NOW)
 
     def test_valid_time_cutoff_and_common_units(self):
         report = sv.compile_report(self.pairs, None, self.feeds, NOW)
@@ -79,7 +89,7 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(status, "matched")
 
     def test_late_publication(self):
-        rows = sv.pair_models(summary(), summary(speed=13), T + 8 * H, NOW)
+        rows = sv.pair_models(summary(), summary(speed=13, foam=True), T + 8 * H, NOW)
         report = sv.compile_report(rows, None, self.feeds, NOW)
         self.assertEqual(report["scores"]["nowcast"]["all"]["n"], 0)
         self.assertEqual(report["scores"]["forecast"]["all"]["n"], 0)
@@ -88,10 +98,12 @@ class ValidationTests(unittest.TestCase):
         )
 
     def test_hindcasts_stay_separate_and_reissues_deduplicate(self):
-        rows = sv.pair_models(summary(), summary(speed=13), None, NOW)
+        rows = sv.pair_models(
+            summary(replay=True), summary(speed=13, foam=True, replay=True), None, NOW
+        )
         prior = sv.compile_report(rows, None, self.feeds, NOW)
         report = sv.compile_report(self.pairs, prior, self.feeds, NOW)
-        later = sv.pair_models(summary(), summary(speed=16), T + 2 * H, NOW)
+        later = sv.pair_models(summary(), summary(speed=16, foam=True), T + 2 * H, NOW)
         report = sv.compile_report(later, report, self.feeds, NOW)
         self.assertEqual(report["scores"]["hindcast"]["all"]["n"], 18)
         self.assertEqual(report["scores"]["forecast"]["all"]["n"], 15)
@@ -101,7 +113,9 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(len(report["pairs"]), 36)
 
     def test_most_recent_cycle_per_hour_overall(self):
-        later = sv.pair_models(summary(T + H, 14), summary(T + H, 12), T + 1.5 * H, NOW)
+        later = sv.pair_models(
+            summary(T + H, 14), summary(T + H, 12, foam=True), T + 1.5 * H, NOW
+        )
         r = sv.compile_report(self.pairs + later, None, self.feeds, NOW)
         self.assertEqual(r["scores"]["forecast"]["all"]["n"], 18)
         self.assertEqual(
@@ -163,17 +177,43 @@ class ValidationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             sv.station_series("CABP6", d, NOW)
 
+    def test_guard_solver_identity_and_replay_metadata(self):
+        for key, bad in {
+            "ground_model": "native-mean",
+            "height_m": 8,
+            "height_reference": "above ground",
+            "solver": "mass_conservation",
+            "replay": True,
+            "landscape_sha256": "b" * 64,
+            "windninja_image": "unverified",
+            "vegetation": "uniform",
+            "windninja_version": "3.12.2",
+        }.items():
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                model = {**summary(foam=True), key: bad}
+                sv.pair_models(summary(), model, T + H, NOW)
+        with self.assertRaises(ValueError):
+            sv.pair_models(summary(), summary(foam=True), None, NOW)
+
+    def test_report_keeps_first_publication_and_metadata(self):
+        meta = sv.run_metadata(summary(), summary(foam=True))
+        old = sv.compile_report(self.pairs, None, self.feeds, NOW, meta)
+        fresh = sv.compile_report([], old, self.feeds, NOW)
+        self.assertEqual(
+            fresh["runs"][sv.run_key(self.pairs[0])]["mass"]["height_m"], 10
+        )
+
     def test_unequal_inputs_and_future_clock_rejected(self):
-        bad = summary()
+        bad = summary(foam=True)
         bad["hours"][0]["hrrr_at_same_cells"]["CABP6"]["mph"] = 7
         with self.assertRaises(ValueError):
-            sv.pair_models(summary(), bad, None, NOW)
+            sv.pair_models(summary(), bad, T + H, NOW)
         with self.assertRaises(ValueError):
-            sv.pair_models(summary(), summary(T + H), None, NOW)
+            sv.pair_models(summary(), summary(T + H, foam=True), T + 2 * H, NOW)
         with self.assertRaises(ValueError):
-            sv.pair_models(summary(), summary(), T, NOW)
+            sv.pair_models(summary(), summary(foam=True), T, NOW)
         with self.assertRaises(ValueError):
-            sv.pair_models(summary(), summary(), NOW + H, NOW)
+            sv.pair_models(summary(), summary(foam=True), NOW + H, NOW)
         with self.assertRaises(ValueError):
             sv.utc("2026-01-01T01:00:00")
 
