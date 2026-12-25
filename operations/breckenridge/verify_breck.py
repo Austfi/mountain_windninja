@@ -28,8 +28,8 @@ STATIONS = {
     "CABP8": (405169.9, 4369814.8, "Peak 8"),
     "CAHSB": (406119.6, 4370091.8, "Horseshoe Bowl"),
 }
-IMAGE = "ghcr.io/austfi/mountain-windninja@sha256:fe9547cb3783781ac9e88be0829445c4c0f3c4d952533a62ee3b9226d85cb0e4"
-FOAM_IMAGE = "ghcr.io/austfi/mountain-windninja@sha256:cc23af29db2e289c741f291ac567dbe51f3398ec4953aa97ea7ce71d184c95ad"
+IMAGE = "ghcr.io/austfi/mountain-windninja@sha256:f9217a4b8a660c9d83dc4ee41c45f278ebf1676f469e81563f9651b3367ac3aa"
+FOAM_IMAGE = "ghcr.io/austfi/mountain-windninja@sha256:f9217a4b8a660c9d83dc4ee41c45f278ebf1676f469e81563f9651b3367ac3aa"
 HOUR = timedelta(hours=1)
 
 
