@@ -1,0 +1,19 @@
+# Stock WindNinja 4.0.0 with OpenFOAM 11, plus the optional local ground wall field.
+FROM ghcr.io/austfi/mountain-windninja@sha256:cc23af29db2e289c741f291ac567dbe51f3398ec4953aa97ea7ce71d184c95ad
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+COPY BreckWall.H breck-wall.patch /opt/breck-wall-v1/
+RUN git clone --depth=1 --branch 4.0.0 https://github.com/firelab/windninja.git /tmp/wn && \
+    test "$(git -C /tmp/wn rev-parse HEAD)" = f1ec520882ae50a08e5a3b251311aa7314e12443
+RUN source /opt/openfoam11/etc/bashrc; set -e; \
+    test "$WM_PROJECT_VERSION" = 11; \
+    cd /tmp/wn; wall=src/ninjafoam/11/wallBC/nutkAtmRoughWallFunction; \
+    cp /opt/breck-wall-v1/BreckWall.H "$wall/"; \
+    git apply --directory="$wall" /opt/breck-wall-v1/breck-wall.patch; \
+    cd src/ninjafoam/11; wmake -j 4 libso; \
+    install -m 644 "$FOAM_USER_LIBBIN/libWindNinja.so" "$FOAM_LIBBIN/libWindNinja.so"; \
+    cd /data; rm -rf /tmp/wn "$FOAM_USER_LIBBIN/libWindNinja.so"; \
+    grep -aq BRECK_Z0_ASC "$FOAM_LIBBIN/libWindNinja.so"; \
+    ldd "$FOAM_LIBBIN/libWindNinja.so" > /tmp/foam-libs; \
+    if grep 'not found' /tmp/foam-libs; then exit 1; fi; \
+    applyInit -help >/dev/null; foamRun -help >/dev/null
+LABEL org.opencontainers.image.description="WindNinja 4.0.0 and OpenFOAM 11 with the optional local breck-wall-v1 roughness extension"
