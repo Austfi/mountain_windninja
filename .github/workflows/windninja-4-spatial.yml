@@ -1,0 +1,43 @@
+name: Build WindNinja 4 with spatial ground roughness
+on:
+  workflow_dispatch:
+  push:
+    branches: [ops/breckenridge-dual]
+    paths: ['operations/windninja-4-spatial/Dockerfile.spatial', 'operations/windninja-4-spatial/BreckWall.H', 'operations/windninja-4-spatial/breck-wall.patch', '.github/workflows/windninja-4-spatial.yml']
+permissions:
+  contents: read
+  packages: write
+jobs:
+  forecast-image:
+    if: github.repository == 'Austfi/mountain_windninja'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Build and check OpenFOAM and the WindNinja extensions
+        run: |
+          docker build -f operations/windninja-4-spatial/Dockerfile.spatial --progress=plain -t breck-foam operations/windninja-4-spatial
+          docker run --rm breck-foam WindNinja_cli --version | tee version.txt
+          grep -F 'WindNinja version: 4.0.0' version.txt
+          grep -F 'SCM version: f1ec520882ae50a08e5a3b251311aa7314e12443' version.txt
+          docker run --rm breck-foam bash -ec '
+            test "$WM_PROJECT_VERSION" = 11
+            test -s "$FOAM_LIBBIN/libWindNinja.so"
+            applyInit -help
+            foamRun -help
+            foamPostProcess -help
+            mpiexec -n 2 /bin/hostname
+          '
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish candidate by digest
+        run: |
+          tag="ghcr.io/austfi/mountain-windninja:4.0.0-foam-wall-v1-${GITHUB_SHA:0:12}"
+          docker tag breck-foam "$tag"
+          docker push "$tag"
+          docker inspect --format='{{index .RepoDigests 0}}' "$tag" | tee -a "$GITHUB_STEP_SUMMARY"

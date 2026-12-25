@@ -1,0 +1,52 @@
+--- a/nutkAtmRoughWallFunctionFvPatchScalarField.C
++++ b/nutkAtmRoughWallFunctionFvPatchScalarField.C
+@@ -25,6 +25,7 @@
+ 
+ #include "nutkAtmRoughWallFunctionFvPatchScalarField.H"
+ #include "momentumTransportModel.H"
++#include "BreckWall.H"
+ #include "fvPatchFieldMapper.H"
+ #include "volFields.H"
+ #include "addToRunTimeSelectionTable.H"
+@@ -60,6 +61,12 @@
+     tmp<scalarField> tnutw(new scalarField(*this));
+     scalarField& nutw = tnutw.ref();
+ 
++    // Local breck-wall-v1 extension. If disabled, retain upstream z0_.
++    static breck_wall::Ground ground(std::getenv("BRECK_Z0_ASC"));
++    const bool spatial = ground.enabled() && patch().name() == "minZ";
++    const bool stats = spatial && ground.needsStats();
++    double zmin = 1e20, zmax = 0, zsum = 0;
++
+     forAll(nutw, facei)
+     {
+         label celli = patch().faceCells()[facei];
+@@ -67,7 +74,19 @@
+         scalar uStar = Cmu25*sqrt(k[celli]);
+         scalar yPlus = uStar*y[facei]/nuw[facei];
+ 
+-        scalar Edash = (y[facei] + z0_[facei])/z0_[facei];
++        scalar z0 = z0_[facei];
++        if (spatial)
++        {
++            const auto& centre = patch().Cf()[facei];
++            z0 = ground.at(centre.x(), centre.y());
++            if (stats)
++            {
++                if (z0 < zmin) zmin = z0;
++                if (z0 > zmax) zmax = z0;
++                zsum += z0;
++            }
++        }
++        scalar Edash = (y[facei] + z0)/z0;
+ 
+         nutw[facei] =
+             nuw[facei]*(yPlus*kappa_/log(max(Edash, 1+1e-4)) - 1);
+@@ -81,6 +100,7 @@
+         }
+     }
+ 
++    if (stats) ground.audit(nutw.size(), zmin, zmax, zsum);
+     return tnutw;
+ }
+ 
