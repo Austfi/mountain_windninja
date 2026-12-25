@@ -1,6 +1,6 @@
 # Breckenridge mountain wind
 
-[Open the interactive map](https://austfi.github.io/breckenridge-wind/) · [Current data](https://github.com/Austfi/mountain_windninja/tree/breck-wind-data) · [Run history](https://github.com/Austfi/mountain_windninja/actions/workflows/breckenridge-wind.yml)
+[Open the interactive map](https://austfi.github.io/breckenridge-wind/) · [3D particles](https://austfi.github.io/breckenridge-wind/particles/) · [Current data](https://github.com/Austfi/mountain_windninja/tree/breck-wind-data) · [Run history](https://github.com/Austfi/mountain_windninja/actions/workflows/breckenridge-wind.yml)
 
 The hourly job selects the newest single NOAA HRRR cycle for which all six required CONUS surface forecast files are available. It checks the initialization and valid times in both the index and GRIB messages. Depending on availability, the first timestamp may be the current hour or the next hour. The page shows Mountain time and the actual HRRR lead. The job requests an update at minute 17 UTC each hour. GitHub may delay a scheduled run.
 
@@ -13,6 +13,12 @@ This forecast uses the [4.0.0 stable release](https://github.com/firelab/windnin
 * Uniform tree roughness, diurnal winds disabled. This simplification can bias exposed alpine terrain. The product is experimental, especially in complex lee flow. The maps show model wind at 10 m AGL, without gusts. No station skill claim is made.
 * ASCII grid speed is in mph and direction is meteorological degrees from true north. Published components are earth-relative east and north in m/s. The browser converts to mph and draws arrows downwind. The point table reports direction from.
 * Embedded generation metadata, grid filenames and hashes link each forecast to the input files. The point values in summary.json sample the modeled cells at GNIS summits and reference station coordinates. They are not observations.
+
+## Particle view
+
+The optional 3D view uses the existing WindOverlay in [the app fork](https://github.com/Austfi/mountain-windninja-app/tree/feat/breckenridge-live-particles). The six-hour JSON comes from the same branch as the 2D forecast. The viewer regrids the interior onto a latitude/longitude grid, keeps the terrain and color raster north-first and loads the particle texture south-first. This displays horizontal wind on a single elevated plane. The 2D view gives the source cell values.
+
+To reproduce, run `npm ci` and `npx vite build --config vite.breck.config.ts --mode demo` inside the fork's frontend directory on Node 22. The build outputs dist-breck with local Cesium assets. Test it with the fork’s qa/particles_test.py and pass a locally served URL. Deploy the tested static directory under breckenridge-wind/particles/. The original Berthoud demo is separate.
 
 ## Compare forecasts
 

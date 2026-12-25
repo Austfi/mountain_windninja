@@ -17,14 +17,14 @@
       <path stroke="#9be5ce" d="M4 26h21c8 0 6-5 12-5M11 31h16c6 0 8-5 15-5"/>
     </svg>
     <span>Mountain WindNinja</span>
-    <span class="badge">Experimental</span>
+    <a class="particles" href="https://austfi.github.io/breckenridge-wind/particles/">3D particles <span aria-hidden="true">→</span></a>
   </div>
 </header>
 <main class="shell">
   <div class="title">
     <div>
       <h1>Breckenridge</h1>
-      <p class="meta">WindNinja<span id="model-version"></span> · <span id="resolution">100 m</span> grid · <span id="height">10 m</span> above ground</p>
+      <p class="meta">Experimental<span id="model-version"></span> · <span id="resolution">100 m</span> grid · <span id="height">10 m</span> above ground</p>
     </div>
     <div class="status"><span id="state" role="status">Checking</span>
       <button id="refresh" class="icon" aria-label="Refresh forecast" title="Refresh forecast"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v6h-6M19 9A7.6 7.6 0 1 0 19 16"/></svg></button>
@@ -95,6 +95,7 @@
       <p><a href="https://rapidrefresh.noaa.gov/hrrr/">NOAA HRRR</a> supplies the regional winds. <a href="https://www.firelab.org/project/windninja">WindNinja</a> adjusts the flow over local terrain using the <span id="solver">mass conservation</span> solver. The solver uses a single tree roughness setting across the domain and excludes diurnal slope winds. This can distort estimates above treeline. Grid spacing describes the sampling interval. Actual accuracy depends on the weather and terrain.</p>
       <p>Terrain shading and 100 m elevation contours come from the USGS 3DEP elevation grid used for this run. Colors show speed. Arrows point downwind. The readout gives the direction the wind comes from, clockwise from north. Named sites sample the nearest grid cell. Times use the Mountain time zone.</p>
       <p>The map uses BreckWx coordinates for Horseshoe Bowl and Vista Haus, plus USGS locations for <a href="https://edits.nationalmap.gov/apps/gaz-domestic/public/summary/179626">Peak 6</a>, <a href="https://edits.nationalmap.gov/apps/gaz-domestic/public/summary/179627">Peak 7</a>, <a href="https://edits.nationalmap.gov/apps/gaz-domestic/public/summary/179628">Peak 8</a>, <a href="https://edits.nationalmap.gov/apps/gaz-domestic/public/summary/179647">Peak 9</a> and <a href="https://edits.nationalmap.gov/apps/gaz-domestic/public/summary/179648">Peak 10</a>.</p>
+      <p>The <a href="https://austfi.github.io/breckenridge-wind/particles/">3D view</a> uses the <a href="https://github.com/dave42299/mountain-windninja-app">original Mountain WindNinja particle renderer</a> with this same forecast. Particles illustrate horizontal flow above the terrain. Their displayed altitude and animation speed are illustrative.</p>
       <p>Forecasts are flagged stale four hours after initialization and expired after the last valid time. The forecast job runs hourly. This page checks for new data every five minutes while open.</p>
       <a id="provenance" hidden>Run metadata (JSON)</a>
     </details>

@@ -78,6 +78,10 @@ def check_view(page, url, mobile, screenshots):
             errors.append(msg.text)
             if msg.type == "error"
             and not msg.location.get("url", "").endswith("/favicon.ico")
+            and not (
+                "Failed to load resource" in msg.text
+                and urlsplit(msg.location.get("url", "")).path.endswith("/latest.json")
+            )
             else None
         ),
     )
@@ -91,7 +95,7 @@ def check_view(page, url, mobile, screenshots):
             target.click(**options)
 
     with page.expect_response(
-        lambda r: urlsplit(r.url).path.endswith("/latest.json")
+        lambda r: r.ok and urlsplit(r.url).path.endswith("/latest.json")
     ) as result:
         response = page.goto(url, wait_until="domcontentloaded")
         assert response and response.ok, f"Cannot load {url}: {response}"
@@ -111,6 +115,11 @@ def check_view(page, url, mobile, screenshots):
     page.wait_for_selector("#forecast:visible, #retry:visible")
     assert loc("#forecast").is_visible(), (loc("#loading").inner_text(), errors)
     expect(loc("#loading")).to_be_hidden()
+    assert data["windninja_version"] == "4.0.0"
+    expect(loc("#model-version")).to_contain_text(data["windninja_version"])
+    expect(loc("a.particles")).to_have_attribute(
+        "href", "https://austfi.github.io/breckenridge-wind/particles/"
+    )
     for name in ("valid", "date", "cycle", "generated", "place", "coords", "bearing"):
         expect(loc("#" + name)).to_have_text(re.compile(r"\S"))
     expect(loc("#speed")).to_have_text(re.compile(r"^\d+(\.\d+)?$"))
@@ -185,6 +194,7 @@ def check_view(page, url, mobile, screenshots):
                 view=label,
                 tested_at=datetime.now(UTC).isoformat(),
                 cycle=data["cycle"],
+                solver_version=data["windninja_version"],
                 generated_at=data["generated_at"],
                 valid_start=hours[0]["valid_time"],
                 valid_end=hours[-1]["valid_time"],

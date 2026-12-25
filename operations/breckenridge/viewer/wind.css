@@ -20,7 +20,9 @@ header{background:var(--ink);color:white}
 .mast,.title,.status,.steps,.timebox,.key,.lead,.reading,.row,.row .from{display:flex;align-items:center}
 .mast{gap:11px;height:59px;font-size:18px;font-weight:700;letter-spacing:-.45px}
 .logo{flex:none;width:38px}
-.badge{margin-left:auto;font-size:11px;text-transform:uppercase;letter-spacing:1.1px;font-weight:650;color:#a3e7d6}
+.particles{margin-left:auto;display:inline-flex;align-items:center;gap:6px;min-height:39px;white-space:nowrap;font-size:14px;letter-spacing:0;font-weight:650;color:#b5f2e4;text-decoration:none;border:1px solid #5e938e;border-radius:10px;padding:0 12px}
+.particles:hover,.particles:focus-visible{background:#21525a}
+.particles span{font-size:17px}
 .title,.timebox,.key,.lead,.reading{justify-content:space-between;gap:5px}
 .title{margin:22px 0 16px}
 h1{font-size:clamp(25px,3.2vw,34px);font-weight:725;letter-spacing:-1px;line-height:1.17}
@@ -105,7 +107,7 @@ details p{margin:8px 0}
 }
 @media(max-width:570px){
   .mast{gap:7px;font-size:17px}
-  .badge{font-size:10px;letter-spacing:.8px}
+  .particles{font-size:13px;padding:0 8px}
   .title{position:relative;display:block;margin:16px 0 13px}
   .status{position:absolute;right:-6px;top:-6px;gap:2px}
   #refresh{width:38px}
@@ -121,7 +123,7 @@ details p{margin:8px 0}
 }
 @media(max-width:360px){
   #offset{display:none}
-  .mast{font-size:15px}.badge{font-size:9px}
+  .mast{font-size:15px}.particles{font-size:12px;padding:0 6px;gap:3px}.logo{width:26px}
   .steps{gap:3px}
   h1{font-size:22px}
   .key span{font-size:11px}

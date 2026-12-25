@@ -389,13 +389,13 @@ function mount(d){
   }));
   $('step').max=d.hours.length-1;
   $('play').disabled=$('step').disabled=d.hours.length<2;
-  $('model-version').textContent=d.windninja_version?' '+d.windninja_version:'';
+  $('model-version').textContent=d.windninja_version?' · v'+d.windninja_version:'';
   $('resolution').textContent=d.resolution_m+' m';
   $('height').textContent=d.height_m+' m';
   $('solver').textContent=String(d.solver||'mass_conservation').replaceAll('_',' ');
   const init=Date.parse(d.cycle);
   $('cycle').textContent='HRRR '+cycleText(init)+' initialized '+stamp(init);
-  $('generated').textContent='WindNinja generated '+stamp(Date.parse(d.generated_at));
+  $('generated').textContent='WindNinja '+(d.windninja_version?d.windninja_version+' ':'')+'generated '+stamp(Date.parse(d.generated_at));
   $('provenance').href=new URL('files/provenance.json',new URL(FORECAST_URL,location.href)).href;
   $('provenance').hidden=false;
   const atTime=d.hours.findIndex(h=>h.valid_time===last);
@@ -408,20 +408,53 @@ function mount(d){
   $('loading').hidden=true;$('forecast').hidden=false;
   resize();
 }
+// Both URLs read the same published branch. Keep failed requests within a
+// short time budget and use an independent GitHub endpoint on transient errors.
+async function forecastJSON(source,validate){
+  const raw=new URL(source,location.href);
+  const route='https://api.github.com/repos/Austfi/mountain_windninja/contents/';
+  const attempts=[raw];
+  if(raw.hostname==='raw.githubusercontent.com'){
+    const path=raw.pathname.split('/breck-wind-data/')[1];
+    if(path==='latest.json'||path==='files/provenance.json'){
+      const api=new URL(path,route);
+      api.searchParams.set('ref','breck-wind-data');
+      const retry=new URL(raw);
+      retry.searchParams.set('retry',String(Math.floor(Date.now()/30000)));
+      attempts.push(api,retry);
+    }
+  }
+  let last;
+  for(const [n,endpoint] of attempts.entries()){
+    if(n)await new Promise(resolve=>setTimeout(resolve,n===1?250:1200));
+    const ctrl=new AbortController();
+    const timer=setTimeout(()=>ctrl.abort(),n?6000:7500);
+    try{
+      const headers=endpoint.hostname==='api.github.com'?{Accept:'application/vnd.github.raw+json'}:{};
+      const r=await fetch(endpoint,{cache:'no-store',credentials:'omit',headers,signal:ctrl.signal});
+      if(!r.ok)throw new Error('Forecast HTTP '+r.status);
+      const json=await r.json();
+      return validate(json);
+    }catch(error){
+      last=error;
+    }finally{clearTimeout(timer);}
+  }
+  throw last;
+}
 async function load(){
   if(loading)return;
   loading=true;
   $('refresh').disabled=$('retry').disabled=true;
-  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
   try{
     const url=new URL(FORECAST_URL,location.href);
     url.searchParams.set('t',String(Math.floor(Date.now()/300000)));
-    const res=await fetch(url,{cache:'no-store',signal:controller.signal,credentials:'omit'});
-    if(!res.ok)throw new Error('Forecast unavailable ('+res.status+')');
-    const d=check(await res.json());
-    if(data&&(Date.parse(d.cycle)<Date.parse(data.cycle)||Date.parse(d.generated_at)<Date.parse(data.generated_at))){
-      throw new Error('Older run received');
-    }
+    const d=await forecastJSON(url,obj=>{
+      const candidate=check(obj);
+      if(data&&(Date.parse(candidate.cycle)<Date.parse(data.cycle)||Date.parse(candidate.generated_at)<Date.parse(data.generated_at))){
+        throw new Error('Older run received');
+      }
+      return candidate;
+    });
     if(!data||d.generated_at!==data.generated_at||d.cycle!==data.cycle){
       mount(d);
       try{localStorage.setItem('breck-wind-last-good',JSON.stringify(d));}catch{/* Storage is optional. */}
@@ -443,7 +476,7 @@ async function load(){
       $('retry').hidden=false;
     }
   }finally{
-    clearTimeout(timer);loading=false;
+    loading=false;
     $('refresh').disabled=$('retry').disabled=false;
     updateStatus();
   }
