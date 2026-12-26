@@ -1,7 +1,7 @@
 name: Breckenridge WindNinja
 on:
   push:
-    branches: [ops/breckenridge-month, main]
+    branches: [main]
     paths: ['.github/workflows/breckenridge-wind.yml', 'operations/breckenridge/**']
   workflow_dispatch:
   schedule:
