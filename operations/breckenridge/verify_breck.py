@@ -382,6 +382,12 @@ def verify_pair(root, previous=None, replay=False, *, persist=True):
         "generated_at",
     ):
         require(a[key] == b[key], "Inputs differ: " + key)
+    raster = root / "files/landscape.tif"
+    if raster.exists():
+        require(
+            hashlib.sha256(raster.read_bytes()).hexdigest() == a["landscape"]["sha256"],
+            "Comparison terrain checksum mismatch",
+        )
     for m, n in zip(a["hours"], b["hours"], strict=True):
         require(
             all(

@@ -15,6 +15,7 @@ if [[ -n "$old" ]]; then
   git show "$old":latest.json > "$RUNNER_TEMP/prior-wind.json"
   args+=("$RUNNER_TEMP/prior-wind.json")
 fi
+test -s forecast-data/files/landscape.tif
 python3 operations/breckenridge/verify_breck.py "${args[@]}"
 cycle=$(jq -er .cycle forecast-data/summary.json)
 [[ "$(jq -er .workflow_run forecast-data/files/provenance.json)" == "$GITHUB_RUN_ID" ]]
