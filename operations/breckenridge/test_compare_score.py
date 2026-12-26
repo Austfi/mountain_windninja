@@ -246,6 +246,97 @@ class ComparisonTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             cs.evaluate([pair(lead=19)], failed, NOW)
 
+    def test_final_settlement_outlives_rolling_feed(self):
+        # A 744-row feed includes the open bucket. At +36 h past a
+        # 720-hour trial, the first 13 completed hours are gone.
+        rows = [pair(i) for i in range(720)]
+        end = T + 720 * H
+        inputs = [(0, None, 0)] + [(10, 0, 20)] * 719
+        first = feed(inputs, fetched=end, excluded=[1])
+        group = cs.evaluate(rows, first, end)["all"]
+        self.assertEqual(group["overall"]["n"], 719)
+        self.assertEqual(group["clean"]["n"], 718)
+        before = rows[0]["observation_fetched_utc"]
+        # Exercise actual persisted UTC strings instead of references.
+        rows = json.loads(json.dumps(rows))
+        final = end + 36 * H
+        inputs.extend([(10, 0, 20)] * 37)
+        inputs[13] = (27, 45, 30)
+        meta, complete, _ = feed(inputs, fetched=final)["CABP6"]
+        rolling = {d: r for d, r in complete.items() if d >= T + 13 * H}
+        self.assertEqual(len(rolling), 744)
+        feeds = {"CABP6": (meta, rolling, {})}
+        for _ in range(2):
+            group = cs.evaluate(rows, feeds, final)["all"]
+            self.assertEqual(group["overall"]["n"], 719)
+            self.assertEqual(group["clean"]["n"], 718)
+            self.assertEqual(group["overall"]["flags"]["previously_matched"], 12)
+            self.assertEqual(rows[0]["observation_fetched_utc"], before)
+            self.assertEqual(rows[0]["observed"], point(0, None))
+            self.assertEqual(rows[1]["reason"], "breckwx_qc")
+            self.assertEqual(rows[13]["observed"], point(27, 45))
+            self.assertEqual(rows[13]["observation_fetched_utc"], sv.iso(final))
+        never_seen = pair()
+        cs.evaluate([never_seen], feeds, final)
+        self.assertEqual(never_seen["status"], "missing")
+        self.assertIsNone(never_seen["observed"])
+
+    def test_new_qc_and_corrections_take_precedence_over_older_snapshots(self):
+        rows = [pair(i) for i in range(3)]
+        initial = feed([(12, 20, 30)] * 3, fetched=T + 4 * H)
+        cs.evaluate(rows, initial, NOW)
+        corrected = feed(
+            [(20, 90, 35), (12, 20, 30), (None, None, None)],
+            fetched=T + 5 * H,
+            excluded=[1],
+        )
+        cs.evaluate(rows, corrected, NOW)
+        cs.evaluate(rows, initial, NOW)
+        self.assertEqual(
+            [p["status"] for p in rows], ["matched", "excluded", "missing"]
+        )
+        self.assertEqual(rows[0]["observed"], point(20, 90))
+        self.assertEqual(rows[1]["reason"], "breckwx_qc")
+        self.assertEqual(rows[2]["reason"], "missing_speed")
+        self.assertTrue(
+            all(p["observation_fetched_utc"] == sv.iso(T + 5 * H) for p in rows)
+        )
+
+    def test_future_snapshots_cannot_score_or_overwrite_observations(self):
+        now = T + 2 * H
+        rows = [pair()]
+        cs.evaluate(rows, feed([(13, 20, 30)], fetched=T + H), now)
+        rows.append(pair(1))
+        future = feed([(20, 40, 30)] * 3, fetched=now + timedelta(seconds=1))
+        cs.evaluate(rows, future, now)
+        self.assertEqual(rows[0]["observed"], point(13, 20))
+        self.assertEqual(rows[1]["reason"], "future_station_data")
+        self.assertIsNone(rows[1]["observed"])
+        # A row after the station's last report is unusable. A separate
+        # earlier closed hour in that same feed may still be verified.
+        inconsistent = feed([(20, 40, 30)] * 2, fetched=now)
+        inconsistent["CABP6"][0]["observed_utc"] = sv.iso(T)
+        inconsistent["CABP6"][1][now + H] = {"wind_speed": None, "wind_gust": None}
+        cs.evaluate(rows, inconsistent, now)
+        self.assertEqual(rows[0]["observed"], point(20, 40))
+        self.assertIsNone(rows[1]["observed"])
+        inconsistent["CABP6"][0]["observed_utc"] = sv.iso(T + H)
+        cs.evaluate(rows, inconsistent, now)
+        self.assertEqual(rows[1]["observed"], point(20, 40))
+
+    def test_flatline_cannot_use_future_rows_to_reject_a_match(self):
+        rows = [pair()]
+        cs.evaluate(rows, feed([(0, None, 0)], fetched=T + H), NOW)
+        inconsistent = feed([(0, None, 0)] * 24)
+        inconsistent["CABP6"][0]["observed_utc"] = sv.iso(T + 22 * H)
+        cs.evaluate(rows, inconsistent, NOW)
+        self.assertEqual(rows[0]["status"], "matched")
+        self.assertEqual(rows[0]["reason"], "previously_matched")
+        inconsistent["CABP6"][0]["observed_utc"] = sv.iso(T + 23 * H)
+        cs.evaluate(rows, inconsistent, NOW)
+        self.assertEqual(rows[0]["status"], "excluded")
+        self.assertEqual(rows[0]["reason"], "zero_speed_and_gust_24h")
+
     def test_reject_invalid_lead_and_time_axis(self):
         for change in (
             {"lead": 1},

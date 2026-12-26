@@ -20,33 +20,82 @@ SPEED_BINS = ("<15", "15–29", "30+")
 ZERO = "speed_and_gust_zero"
 
 
-def _observations(pair, feed, now, valid):
-    """Reconcile one eligible pair against the exact hour and retain QC flags."""
+def _snapshot(feed, now):
+    """Check a whole snapshot once, including rows that can affect flatline QC."""
+    meta, _, bad = feed
+    if meta["status"] == "unavailable":
+        return feed, None, None, "station_not_refreshed"
+    fetched = sv.utc(meta["fetched_utc"])
+    observed = sv.utc(meta["observed_utc"])
+    # Ignore individual rows after the last report below. If such a row
+    # helped form a flatline, even earlier hours may have been contaminated.
+    if (
+        observed > fetched
+        or fetched > now
+        or any(
+            dt > observed and reason == "zero_speed_and_gust_24h"
+            for dt, reason in bad.items()
+        )
+    ):
+        return feed, None, None, "future_station_data"
+    return feed, fetched, observed, None
+
+
+def _observations(pair, snapshot, now, valid):
+    """Only a newer observation or QC decision for this hour can replace it."""
+    feed, fetched, observed, failure = snapshot
+    _, rows, bad = feed
+    close = valid + sv.HOUR
+    if close > now:
+        return "pending", None, "unfinished_hour", []
+    stamp = pair.get("observation_fetched_utc")
+    previous = sv.utc(stamp) if stamp else None
+    if not failure:
+        if fetched < close:
+            failure = "station_not_refreshed"
+        elif previous and fetched < previous <= now:
+            failure = "older_station_data"
+        elif valid > observed or (valid not in rows and valid not in bad):
+            # During final settlement the 31-day feed drops the first hours
+            # of this 30-day trial. An absent bucket is not a retraction.
+            failure = "no_station_bucket"
+
+    if failure:
+        # Reuse only this pair's exact closed-hour result. Preserve a QC
+        # rejection too, so a stale snapshot cannot resurrect bad wind.
+        if previous is None or close <= previous <= now:
+            if pair.get("status") == "matched" and pair.get("observed"):
+                sample = pair["observed"]
+                if not sv.finite(sample["mph"], sv.MAX_OBS_MPH):
+                    return "excluded", None, "speed_range", []
+                flags = list(pair.get("flags", []))
+                if "previously_matched" not in flags:
+                    flags.append("previously_matched")
+                return "matched", sample, "previously_matched", flags
+            if previous and pair.get("status") in ("missing", "excluded"):
+                return pair["status"], None, pair["reason"], list(pair.get("flags", []))
+        if failure == "no_station_bucket":
+            return "missing", None, "missing_speed", []
+        return "unavailable", None, failure, []
+
+    # A present bucket with an explicit missing speed or new QC failure is
+    # authoritative, unlike a bucket that simply aged out of the feed.
     status, sample, reason = sv.reconcile(pair, feed, now)
+    pair["observation_fetched_utc"] = sv.iso(fetched)
     flags = []
     if status == "matched":
         speed = sample["mph"]
-        if not sv.finite(speed, sv.MAX_OBS_MPH):
-            return "excluded", None, "speed_range", []
-        if reason == "previously_matched":
-            # Keep the original gust check when the feed is temporarily absent.
-            flags = list(pair.get("flags", []))
-            if reason not in flags:
-                flags.append(reason)
-        else:
-            gust = feed[1][valid].get("wind_gust")
-            if not sv.finite(gust, sv.MAX_OBS_MPH):
-                flags.append("missing_or_invalid_gust")
-            elif speed == gust == 0:
-                flags.append(ZERO)
-            elif gust < speed:
-                flags.append("gust_below_speed")
-            if reason:
-                flags.append(reason)
-            if any(
-                pair[m]["mph"] > 0 and pair[m]["from_deg_true"] is None for m in MODELS
-            ):
-                flags.append("missing_model_direction")
+        gust = rows[valid].get("wind_gust")
+        if not sv.finite(gust, sv.MAX_OBS_MPH):
+            flags.append("missing_or_invalid_gust")
+        elif speed == gust == 0:
+            flags.append(ZERO)
+        elif gust < speed:
+            flags.append("gust_below_speed")
+        if reason:
+            flags.append(reason)
+        if any(pair[m]["mph"] > 0 and pair[m]["from_deg_true"] is None for m in MODELS):
+            flags.append("missing_model_direction")
     return status, sample, reason, flags
 
 
@@ -187,9 +236,10 @@ def evaluate(pairs, feeds, now):
     calms. Direction and vector metrics each use their own common sample.
     """
     sv.require(now.utcoffset() is not None, "A zoned evaluation time is required")
+    snapshots = {sid: _snapshot(feed, now) for sid, feed in feeds.items()}
     selected, per_lead = {}, {}
     for p in pairs:
-        key, priority = _reconcile(p, feeds, now)
+        key, priority = _reconcile(p, snapshots, now)
         for table, index in ((selected, key), (per_lead, (*key, p["lead"]))):
             if index not in table or priority < table[index][0]:
                 table[index] = (priority, p)

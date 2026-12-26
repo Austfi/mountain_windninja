@@ -1,15 +1,29 @@
 name: Breckenridge 30-day comparison
 on:
+  workflow_run:
+    workflows: ["Breckenridge WindNinja"]
+    branches: [main]
+    types: [completed]
+  schedule:
+    - cron: '47 * * * *'
+  workflow_dispatch:
   push:
     branches: [ops/breckenridge-month]
-    paths: ['.github/workflows/breckenridge-comparison.yml']
+    paths: ['.github/workflows/breckenridge-comparison.yml', 'operations/breckenridge/compare_*.py', 'operations/breckenridge/viewer/trial*']
 permissions:
   contents: read
   actions: read
+concurrency:
+  group: breckenridge-trial-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
-  trial:
+  forecast:
+    if: github.repository == 'Austfi/mountain_windninja'
     runs-on: ubuntu-24.04
-    timeout-minutes: 14
+    timeout-minutes: 16
+    outputs:
+      mode: ${{ steps.solve.outputs.mode || steps.plan.outputs.mode }}
+      base: ${{ steps.plan.outputs.base }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -17,22 +31,129 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Install dependencies
-        run: python -m pip install numpy==2.2.6 rasterio==1.4.3 pyproj==3.7.1 requests==2.32.5
+      - name: Get the latest verified operational grids
+        if: github.ref == 'refs/heads/main'
+        uses: actions/checkout@v5
+        with:
+          ref: breck-wind-data
+          path: primary
+          persist-credentials: false
+      - name: Find a tested paired forecast on the review branch
+        id: test
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh run list --workflow breckenridge-wind.yml --branch "$GITHUB_REF_NAME" --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          [[ "$run" =~ ^[0-9]+$ ]]
+          echo "id=$run" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v5
+        if: github.event_name == 'push'
         with:
           name: breckenridge-wind
-          run-id: 51869376242
+          run-id: ${{ steps.test.outputs.id }}
           github-token: ${{ github.token }}
           path: primary
-      - name: Check inputs and run both 80 m challengers
+      - name: Check the trial window and skip previously issued cycles
+        id: plan
         run: |
-          python -u operations/breckenridge/compare_generate.py --data primary --out extra.json --grids grids
-          jq '{cycle,generated_at,gaps,n:(.hours|length),first:.hours[0].stations}' extra.json
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            echo 'mode=solve' >> "$GITHUB_OUTPUT"
+          else
+            bash operations/breckenridge/trial_release.sh plan
+          fi
+      - name: Install pinned weather dependencies and check trial code
+        if: steps.plan.outputs.mode == 'solve'
+        working-directory: operations/breckenridge
+        run: |
+          python -m pip install numpy==2.2.6 rasterio==1.4.3 pyproj==3.7.1 requests==2.32.5
+          python -m unittest test_compare_inputs test_compare_generate test_compare_ledger test_compare_score test_station_verify
+      - name: Solve two 80 m inputs and pair direct NBM with the operational forecast
+        if: steps.plan.outputs.mode == 'solve'
+        id: solve
+        run: |
+          code=0
+          python -u operations/breckenridge/compare_generate.py --data primary --out extra.json --grids grids || code=$?
+          if [[ "$code" == 75 && "$GITHUB_EVENT_NAME" != push ]]; then
+            echo '::warning::Matched guidance not available. Refreshing prior verification only.'
+            echo 'mode=unavailable' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$code" != 0 ]]; then exit "$code"; fi
+          python operations/breckenridge/compare_ledger.py assemble --data primary --extra extra.json --grids grids --out issue.json
+          jq '{cycle,generated_at,gaps,station_hours:(.pairs|length)}' issue.json
+          echo 'mode=solve' >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
+        if: steps.solve.outputs.mode == 'solve'
+        with:
+          name: comparison-issue
+          path: issue.json
+          if-no-files-found: error
+          retention-days: 45
+      - uses: actions/upload-artifact@v4
+        if: steps.solve.outputs.mode == 'solve'
         with:
           name: trial-grids
           path: |
             extra.json
             grids/
+          if-no-files-found: error
           retention-days: 3
+      - name: Check the review page with real forecasts and station feeds
+        if: github.event_name == 'push'
+        run: |
+          python operations/breckenridge/compare_ledger.py report --issue issue.json --published-at "$(date -u +%FT%TZ)" --out test-report
+          python -m pip install playwright==1.55.0
+          python -m playwright install chromium --only-shell
+          python operations/breckenridge/trial_browser.py --card test-report/scorecard.json
+  publish:
+    needs: forecast
+    if: github.repository == 'Austfi/mountain_windninja' && github.ref == 'refs/heads/main' && github.event_name != 'push' && needs.forecast.outputs.mode != 'complete'
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v5
+        if: needs.forecast.outputs.mode == 'solve'
+        with:
+          name: comparison-issue
+      - name: Timestamp public forecasts before reconciling station hours
+        env:
+          TRIAL_BASE: ${{ needs.forecast.outputs.base }}
+          TRIAL_MODE: ${{ needs.forecast.outputs.mode }}
+        run: bash operations/breckenridge/trial_release.sh publish
+      - uses: actions/upload-artifact@v4
+        if: needs.forecast.outputs.mode == 'solve'
+        with:
+          name: published-comparison
+          path: |
+            station-data/ledger.json.gz
+            station-data/scorecard.json
+          retention-days: 7
+          if-no-files-found: error
+  check-live:
+    needs: [forecast, publish]
+    if: needs.forecast.outputs.mode == 'solve' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Verify public station controls and all six forecasts
+        run: |
+          python -m pip install playwright==1.55.0
+          python -m playwright install chromium --only-shell
+          for attempt in 1 2 3 4; do
+            if python operations/breckenridge/trial_browser.py; then exit 0; fi
+            if [ "$attempt" -lt 4 ]; then sleep 25; fi
+          done
+          exit 1

@@ -183,6 +183,24 @@ class ComparisonTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             c.forcing("hrrr80", self.cycle, 4)
 
+    def test_published_landscape_reused_without_regeneration(self):
+        published = self.data / "files" / "landscape.tif"
+        published.write_bytes(b"terrain")
+        with tempfile.TemporaryDirectory() as tmp:
+            c.prepare(self.data, Path(tmp), self.source)
+            self.assertEqual(
+                (Path(tmp) / "landscape.tif").read_bytes(), published.read_bytes()
+            )
+        self.terrain.assert_not_called()
+        self.land.assert_not_called()
+
+    def test_corrupt_published_landscape_cannot_fall_back(self):
+        (self.data / "files" / "landscape.tif").write_bytes(b"changed")
+        self.rejected()
+        self.terrain.assert_not_called()
+        self.land.assert_not_called()
+        self.get.assert_not_called()
+
     def test_changed_landscape(self):
         def other(src, dest):
             dest.write_bytes(b"other")

@@ -60,7 +60,7 @@ def reference(data):
     return source, indices
 
 
-def prepare(root, source):
+def prepare(data, root, source):
     subprocess.run(["docker", "pull", g.IMAGE], check=True, timeout=420)
     version = subprocess.check_output(
         ["docker", "run", "--rm", g.IMAGE, "WindNinja_cli", "--version"],
@@ -71,9 +71,24 @@ def prepare(root, source):
         "WindNinja version: 4.0.0" in version and f"SCM version: {SCM}" in version,
         "WindNinja CLI version mismatch",
     )
+    # The primary TIFF contains slope/aspect bands whose last bits can differ
+    # between CPUs. Copy its exact bytes so the matched inputs are reproducible.
+    path = root / "landscape.tif"
+    published = data / "files" / "landscape.tif"
+    check(not published.is_symlink(), "Unexpected landscape symlink")
+    if published.exists():
+        raw = published.read_bytes()
+        check(
+            raw and g.sha(raw) == source["landscape"]["sha256"],
+            "Published landscape checksum mismatch",
+        )
+        path.write_bytes(raw)
+        return
+
+    # Legacy snapshots did not retain the TIFF. Rebuild once and require an
+    # exact match, including the original 3DEP source and ground roughness.
     _, dem = g.terrain(root)
     check(dem == source["terrain"], "USGS elevation source changed")
-    path = root / "landscape.tif"
     landscape = g.build_landscape(root / "breck.tif", path)
     check(
         g.sha(path.read_bytes()) == landscape["sha256"] == source["landscape"]["sha256"]
@@ -187,10 +202,14 @@ def solve_hour(root, grids, cycle, lead, indices):
     }
 
 
+class NoOverlap(ValueError):
+    """All required leads are still missing an upstream field."""
+
+
 def build(data, root, grids):
     source, indices = reference(data)
     cycle = qa.time(source["cycle"])
-    prepare(root, source)
+    prepare(data, root, source)
     with ThreadPoolExecutor(max_workers=2) as pool:
         jobs = [
             pool.submit(solve_hour, root, grids, cycle, hour["lead"], indices)
@@ -204,7 +223,8 @@ def build(data, root, grids):
             raise
     hours = [r for r in results if "stations" in r]
     gaps = [r for r in results if "reason" in r]
-    check(hours, "No complete comparison hours from upstream forecasts")
+    if not hours:
+        raise NoOverlap(f"No complete comparison hours from upstream forecasts: {gaps}")
     signatures = {
         (r["speed_sha256"], r["direction_sha256"])
         for h in hours
@@ -268,4 +288,8 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--grids", type=Path)
     args = parser.parse_args()
-    run(args.data, args.out, args.grids)
+    try:
+        run(args.data, args.out, args.grids)
+    except NoOverlap as exc:
+        print(exc)
+        raise SystemExit(75) from exc

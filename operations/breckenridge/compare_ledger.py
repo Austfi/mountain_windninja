@@ -60,11 +60,12 @@ def plan(prior, source, now):
         return "unavailable"
     if not timedelta(0) <= now - utc(source["generated_at"]) < timedelta(minutes=86):
         return "unavailable"
+    start = utc(prior["start_utc"]) if prior else now
     known = {(p["cycle"], p["lead"]) for p in (prior or {}).get("pairs", [])}
     needed = [
         h
         for h in source["hours"]
-        if now < utc(h["valid_time"]) < end
+        if now < utc(h["valid_time"]) < end and start <= utc(h["valid_time"])
         and (source["cycle"], h["lead"]) not in known
     ]
     return "solve" if needed else "unchanged"
