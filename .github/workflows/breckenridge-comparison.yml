@@ -1,0 +1,38 @@
+name: Breckenridge 30-day comparison
+on:
+  push:
+    branches: [ops/breckenridge-month]
+    paths: ['.github/workflows/breckenridge-comparison.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  trial:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: python -m pip install numpy==2.2.6 rasterio==1.4.3 pyproj==3.7.1 requests==2.32.5
+      - uses: actions/download-artifact@v5
+        with:
+          name: breckenridge-wind
+          run-id: 51869376242
+          github-token: ${{ github.token }}
+          path: primary
+      - name: Check inputs and run both 80 m challengers
+        run: |
+          python -u operations/breckenridge/compare_generate.py --data primary --out extra.json --grids grids
+          jq '{cycle,generated_at,gaps,n:(.hours|length),first:.hours[0].stations}' extra.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trial-grids
+          path: |
+            extra.json
+            grids/
+          retention-days: 3
