@@ -3,6 +3,7 @@
 import argparse
 import json
 import math
+import os
 import re
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -88,7 +89,7 @@ def check_view(page, url, mobile, screenshots):
             and not msg.location.get("url", "").endswith("/favicon.ico")
             and not (
                 "Failed to load resource" in msg.text
-                and urlsplit(msg.location.get("url", "")).path.endswith(("/latest.json", "/scorecard.json"))
+                and urlsplit(msg.location.get("url", "")).path.endswith(("/latest.json", "/scorecard.json", "/summary.json"))
             )
             else None
         ),
@@ -192,6 +193,23 @@ def check_view(page, url, mobile, screenshots):
         assert (
             abs((bearing - math.degrees(math.atan2(-u, -v)) + 180) % 360 - 180) <= 0.501
         )
+    expect(loc("#stationTable")).to_be_visible(timeout=24000)
+    expect(loc("#stationRows tr")).to_have_count(3)
+    expect(loc("#stationTime")).to_have_attribute("datetime", hour["valid_time"])
+    row = loc('#stationRows tr[data-station="CABP6"]')
+    activate(row.locator("button"))
+    expect(loc("#place")).to_have_text("Peak 6 station")
+    expect(row.locator("button")).to_have_attribute("aria-pressed", "true")
+    for n in (0, 1):
+        if n:
+            activate(loc("#next"))
+        expect(loc("#stationTime")).to_have_attribute("datetime", hours[n]["valid_time"])
+        peak = 2841  # Verified station cell on the fixed Breckenridge grid.
+        expected = math.hypot(hours[n]["u"][peak], hours[n]["v"][peak]) / 0.44704
+        shown = float(row.locator('td[data-model="mass"] strong').inner_text())
+        assert abs(shown - expected) <= 0.056
+        assert abs(float(loc("#speed").inner_text()) - expected) <= 0.051
+    activate(loc("#prev"))
     site = loc("#sites button").filter(has_text="Peak 6")
     activate(site)
     expect(loc("#place")).to_have_text(site.inner_text())
@@ -205,6 +223,9 @@ def check_view(page, url, mobile, screenshots):
     assert data["hours"][0]["u"] != other["hours"][0]["u"]
     expect(loc("#momentum")).to_have_attribute("aria-pressed", "true", timeout=15000)
     expect(loc("#solver")).to_have_text("momentum")
+    expect(loc("#stationTable")).to_have_attribute("data-solver", "momentum")
+    expected = math.hypot(other["hours"][0]["u"][2841], other["hours"][0]["v"][2841]) / 0.44704
+    assert abs(float(row.locator('td[data-model="momentum"] strong').inner_text()) - expected) <= 0.056
     expect(loc("#valid")).to_have_text(before)
     expect(loc("a.particles")).to_have_attribute("href", re.compile("solver=momentum$"))
     if screenshots:
@@ -271,7 +292,7 @@ def main():
     if args.screenshots:
         args.screenshots.mkdir(parents=True, exist_ok=True)
     with serve(args.target, args.data) as url, sync_playwright() as runner:
-        browser = runner.chromium.launch()
+        browser = runner.chromium.launch(executable_path=os.getenv("CHROMIUM_EXECUTABLE"))
         for mobile, width, height in ((False, 1366, 900), (True, 390, 844)):
             page = browser.new_page(
                 viewport={"width": width, "height": height},

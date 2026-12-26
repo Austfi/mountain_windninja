@@ -11,11 +11,13 @@ import math
 import re
 import subprocess
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
+import requests
 from rasterio.transform import from_origin
 
 import compare_inputs
@@ -225,6 +227,35 @@ def mass_output(root, grids, cycle, lead, model, field, primary_indices):
     return out, points
 
 
+def wait_for_rrfs(cycle, hours):
+    """Probe an upcoming lead once per batch. Only a 404 suggests a late file."""
+    if cycle.hour in (0, 12):
+        return  # The comparison workflow already waits for these slower cycles.
+    cutoff = datetime.now(UTC) + timedelta(minutes=3)
+    lead = min(
+        (h["lead"] for h in hours if cycle + h["lead"] * g.HOUR > cutoff),
+        default=None,
+    )
+    if lead is None:
+        return
+    url = compare_inputs.source_url("rrfs80", cycle, lead) + ".idx"
+    label = f"RRFS {g.stamp(cycle)} f{lead:02d} inventory"
+    # At most three 30-second sleeps. The normal download and GRIB checks
+    # still run for every lead, even when this advisory probe fails.
+    for attempt in range(4):
+        try:
+            with requests.get(url, stream=True, timeout=4) as response:
+                status = response.status_code
+        except requests.RequestException as exc:
+            print(f"{label} probe failed ({type(exc).__name__})")
+            return
+        if status != 404 or attempt == 3:
+            print(f"{label} HTTP {status}, proceeding with field checks")
+            return
+        print(f"{label} HTTP 404, retrying in 30 seconds")
+        time.sleep(30)
+
+
 def solve_hour(root, grids, cycle, lead, indices):
     valid = cycle + lead * g.HOUR
     inputs = {}
@@ -234,8 +265,23 @@ def solve_hour(root, grids, cycle, lead, indices):
             inputs[model] = forcing(
                 model, cycle, lead, native if model == "hrrr80" else None
             )
-        except compare_inputs.FieldUnavailable:
+        except compare_inputs.FieldUnavailable as exc:
+            # Classify the cause without exposing URLs, response bodies or tokens.
+            message = str(exc)
+            http = re.match(r"HTTP [0-9]{3}\b", message)
+            if http:
+                reason = http[0]
+            elif message.startswith("Missing "):
+                reason = "missing inventory field"
+            else:
+                reason = "download failed"
+            print(
+                f"::warning::{model} {g.stamp(cycle)} f{lead:02d} unavailable ({reason})"
+            )
             return {"lead": lead, "reason": f"{model}_unavailable"}
+        except Exception as exc:
+            exc.add_note(f"Checking {model} {g.stamp(cycle)} f{lead:02d} input")
+            raise
 
     stations = {sid: {} for sid in indices}
     for sid, vector in g.station_forcing(*inputs["nbm"][:2], GRID).items():
@@ -296,6 +342,7 @@ def build(data, root, grids):
     source, indices = reference(data)
     cycle = qa.time(source["cycle"])
     prepare(data, root, source)
+    wait_for_rrfs(cycle, source["hours"])
     with ThreadPoolExecutor(max_workers=2) as pool:
         jobs = [
             pool.submit(solve_hour, root, grids, cycle, hour["lead"], indices)

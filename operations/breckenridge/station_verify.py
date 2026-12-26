@@ -20,6 +20,8 @@ import sys
 import time
 from urllib.request import Request, urlopen
 
+import speed_trial
+
 STATIONS = {
     "CABP6": ("Peak 6", 39.4936, -106.1114),
     "CABP8": ("Peak 8", 39.4727, -106.1025),
@@ -443,6 +445,7 @@ def compile_report(new, prior, feeds, now, metadata=None):
         "window_days": 31,
         "stations": {sid: feed[0] for sid, feed in feeds.items()},
         "scores": scores,
+        "speed_trial": speed_trial.report(pairs),
         "by_lead": leads,
         "runs": {key: val for key, val in provenance.items() if key in retained},
         "pairs": pairs,
@@ -501,6 +504,12 @@ def main():
         momentum = json.loads(args.momentum.read_bytes())
         pairs = pair_models(mass, momentum, args.published_at, datetime.now(UTC))
         metadata = run_metadata(mass, momentum)
+        candidate = args.mass.parent / "files/speed_trial.json"
+        if args.published_at and candidate.is_file():
+            try:
+                speed_trial.attach(pairs, mass, json.loads(candidate.read_bytes()))
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                print(f"::warning::Skipping incompatible speed trial ({type(exc).__name__})")
     if args.compact and args.compact.resolve() == args.out.resolve():
         p.error("The full archive and compact scorecard must have different paths")
     with ThreadPoolExecutor(max_workers=3) as pool:

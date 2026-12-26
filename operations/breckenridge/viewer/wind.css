@@ -142,3 +142,34 @@ details p{margin:8px 0}
 .verify:hover{text-decoration:underline}
 @media(max-width:390px){.switch button{font-size:13px;padding:0 10px}.verify{font-size:13px}}
 @media(max-width:340px){.switch button{padding:0 7px}.verify{font-size:12px}}
+
+#stationCompare{border-top:1px solid var(--line);padding:14px 18px 10px;font-variant-numeric:tabular-nums}
+#stationTitle{font-size:17px}
+#stationTime{font-size:13px;font-weight:650;color:var(--brand)}
+#stationTable{width:100%;border-collapse:collapse;text-align:right}
+#stationTable caption{margin:3px 0 9px;text-align:left;font-size:13px;color:var(--muted)}
+#stationTable th,#stationTable td{padding:5px 8px;border-bottom:1px solid var(--line)}
+#stationTable thead th{font-size:13px;color:var(--muted);font-weight:600}
+#stationTable th:first-child{text-align:left;padding:0 4px 0 0}
+#stationRows tr:last-child>*{border-bottom:0}
+#stationRows button{text-align:left;line-height:1.2;padding:0;color:var(--brand);border:none;background:none;text-decoration:underline;text-decoration-color:#a6c7c2;text-underline-offset:3px;min-height:44px;width:100%}
+#stationRows button[aria-pressed=true]{text-decoration-thickness:2px;text-decoration-color:currentColor}
+#stationRows button:hover{text-decoration-color:currentColor}
+#stationRows strong,#stationRows small{display:block;line-height:1.3}
+#stationRows strong{font-size:16px;font-weight:650}
+#stationRows small{font-size:12px;color:var(--muted)}
+#stationTable[data-solver=mass] tr>:nth-child(3),#stationTable[data-solver=momentum] tr>:nth-child(4){background:#eaf6f1;color:var(--brand)}
+@media(max-width:500px){
+  #stationCompare{padding:12px 11px 7px}
+  #stationTime{font-size:12px}
+  #stationTable th,#stationTable td{padding:5px}
+  #stationTable thead th,#stationTable caption{font-size:12px}
+  #stationRows button{font-size:13px}
+  #stationRows strong{font-size:15px}
+}
+@media(max-width:360px){
+  #stationTitle{font-size:15px}
+  #stationTable th,#stationTable td{padding:5px 3px}
+  #stationTable thead th{font-size:11px}
+  #stationRows button{font-size:12px}
+}

@@ -45,6 +45,22 @@ const modelKeys = () => useExperiments ? expanded : original;
 const compare = () => useExperiments ? report.scores.experimental : report.scores;
 const issues = () => useExperiments ? report.experimental_pairs : report.pairs;
 const issuedAt = p => (useExperiments && p.experimental_published_at) || p.published_at;
+function reportAge() {
+  if (!report) return;
+  const age = Date.now() - Date.parse(report.generated_utc);
+  const warning = el('reportWarning');
+  let message = '';
+  if (age < -300000) {
+    message = 'This report is ahead of the device clock. Check the time settings.';
+  } else if (report.phase !== 'complete' && age >= 3 * 3600000) {
+    message = 'Stale scorecard. The last update was at least three hours ago. Station conditions may have changed.';
+  } else if (report.phase === 'collecting' && report.last_attempt?.status === 'unavailable') {
+    message = 'No new forecast was available at the last check.';
+    if (report.last_issue?.published_at) message += ' Last issue ' + stamp(report.last_issue.published_at) + '.';
+  }
+  if (warning.textContent !== message) warning.textContent = message;
+  warning.hidden = !message;
+}
 function append(parent, tag, text = '') {
   const node = document.createElement(tag);
   node.textContent = text;
@@ -103,6 +119,15 @@ function comparison(event) {
   if (zeros) summary.push(zeros + ' double zero' + (zeros === 1 ? '' : 's') + (key === 'clean' ? ' removed' : ' flagged'));
   if (d) summary.push('observed wind ≥5 mph');
   el('samples').textContent = summary.join(' · ');
+  // Hits plus misses counts observed events on the shared sample.
+  const warning = el('sampleWarning');
+  const events = score.models.hrrr.hit + score.models.hrrr.miss;
+  const count = metric.value === 'events' ? events : metric.value === 'direction' ? score.n_direction : score.n;
+  warning.textContent = !score.n ? '' :
+    metric.value === 'events' && !events ? 'No measured winds reached 30 mph. Only false alarms can be assessed.' :
+    metric.value === 'direction' && !count ? 'No usable direction matches for this selection.' :
+    count < 24 ? 'Small sample. A single storm can drive these differences. Compare several storms before choosing a model.' : '';
+  warning.hidden = !warning.textContent;
   el('reference').textContent = metric.value !== 'speed' ? '' :
     'Change vs. ' + (useExperiments ? 'HRRR 80 m on the 100 m grid' : 'Mass with HRRR 10 m');
   heading('measure', ['Model', ...view.cols.map(col => col[0])]);
@@ -217,6 +242,7 @@ function overview() {
   }
   if (attempt?.at) info.push('Last check ' + stamp(attempt.at) + ' (' + attempt.status + ')');
   el('attempt').textContent = info.join(' · ');
+  el('stationAsOf').textContent = 'Status as of ' + stamp(report.generated_utc, full);
   const sites = el('freshness');
   sites.replaceChildren();
   for (const [id, name] of Object.entries(names)) {
@@ -225,7 +251,7 @@ function overview() {
     card.dataset.station = id;
     card.dataset.status = station.status;
     append(card, 'strong', name);
-    append(card, 'span', station.status[0].toUpperCase() + station.status.slice(1));
+    append(card, 'span', station.status === 'current' ? 'Recent at update' : station.status[0].toUpperCase() + station.status.slice(1));
     append(card, 'small', station.last_wind_utc ? stamp(station.last_wind_utc) : 'No usable wind time');
   }
 }
@@ -274,6 +300,7 @@ async function refresh() {
   try {
     const next = await download();
     if (!report || Date.parse(next.generated_utc) >= Date.parse(report.generated_utc)) report = next;
+    reportAge();
     chooseCohort();
     el('trial').hidden = false;
     status.textContent = phase[report.phase] + ' · Updated ' + stamp(report.generated_utc, full);
@@ -296,4 +323,6 @@ valid.addEventListener('change', forecastValues);
 el('prev').addEventListener('click', () => { valid.selectedIndex--; forecastValues(); });
 el('next').addEventListener('click', () => { valid.selectedIndex++; forecastValues(); });
 el('retry').addEventListener('click', refresh);
+setInterval(reportAge, 60000);
+document.addEventListener('visibilitychange', reportAge);
 refresh();

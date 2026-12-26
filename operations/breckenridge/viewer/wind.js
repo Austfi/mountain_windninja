@@ -104,7 +104,8 @@ function freshness(d,now) {
   const cycle=Date.parse(d.cycle), generated=Date.parse(d.generated_at);
   if(d.replay) return ['Replay','Historical test run. This is an archived forecast.'];
   if(now<cycle||now+5*60000<generated) return ['Check time','The run is ahead of the device clock. Check your time settings.'];
-  if(now>Date.parse(d.hours.at(-1).valid_time)) return ['Expired','This run has ended. Showing the last available forecast for reference.'];
+  const end=Date.parse(d.hours.at(-1).valid_time);
+  if(now>end) return ['Expired','Forecast ended '+stamp(end)+'. Showing the last run for reference.'];
   if(now-cycle>4*PERIOD) return ['Stale','The HRRR run is over four hours old. Check for a newer forecast.'];
   return ['Current',''];
 }
@@ -116,6 +117,105 @@ function at(point) {
   return clamp(Math.floor(point.y),0,data.height-1)*data.width+clamp(Math.floor(point.x),0,data.width-1);
 }
 function sample(h,p) { const i=at(p);return wind(h.u[i],h.v[i]); }
+
+// Station positions in UTM 13N from verify_breck.py. Summit labels have separate coordinates.
+const stationSites = {
+  CABP6:['Peak 6',404433.0,4372143.8],
+  CABP8:['Peak 8',405169.9,4369814.8],
+  CAHSB:['Horseshoe Bowl',406119.6,4370091.8]
+};
+const stationIds=Object.keys(stationSites);
+function stationPoint(id) {
+  const [name,e,n]=stationSites[id];
+  return {name:name+' station',station:id,x:(e-data.x0)/data.resolution_m,y:data.height-(n-data.y0)/data.resolution_m};
+}
+function checkSummary(summary,key,d) {
+  const fail=()=>{throw new Error('Station forecast mismatch')};
+  if(summary.status!=='pass'||summary.replay!==false||summary.cycle!==d.cycle||summary.generated_at!==d.generated_at||
+    summary.solver!==(key==='mass'?'mass_conservation':'momentum')||summary.height_m!==d.height_m||
+    summary.windninja_version!==d.windninja_version||summary.vegetation!==d.vegetation||
+    !Array.isArray(summary.hours)||summary.hours.length!==d.hours.length)fail();
+  for(const id of stationIds){
+    const [name,e,n]=stationSites[id];
+    const x=Math.floor((e-d.x0)/d.resolution_m),y=Math.floor(d.height-(n-d.y0)/d.resolution_m);
+    const site=summary.stations[id];
+    if(site.label!==name||x<0||x>=d.width||y<0||y>=d.height||site.index!==y*d.width+x)fail();
+  }
+  for(const [i,h] of summary.hours.entries()){
+    if(h.valid_time!==d.hours[i].valid_time||h.lead!==d.hours[i].lead)fail();
+    for(const id of stationIds){
+      for(const v of [h.station_locations[id],h.hrrr_at_same_cells[id]]){
+        const bearing=v.from_deg_true;
+        if(!Number.isFinite(v.mph)||v.mph<0||v.mph>400||
+          !(bearing===null&&v.mph<=1||Number.isFinite(bearing)&&bearing>=0&&bearing<360))fail();
+      }
+    }
+  }
+  return summary;
+}
+let stationRun;
+function showStations() {
+  if(!$('stationCompare'))return;
+  const current=data.hours[index];
+  $('stationTime').dateTime=current.valid_time;
+  $('stationTime').textContent=time.format(Date.parse(current.valid_time));
+  const run=stationRun;
+  const ready=run?.mass && run.cycle===data.cycle && run.generated===data.generated_at;
+  const table=$('stationTable');
+  table.hidden=!ready;
+  $('stationMessage').hidden=!!ready;
+  if(!ready){
+    $('stationRows').replaceChildren();
+    $('stationMessage').textContent=run?.failed?'Station comparison unavailable for this run.':'Loading station forecasts…';
+    return;
+  }
+  const mass=run.mass.hours[index], momentum=run.momentum.hours[index];
+  table.dataset.solver=activeSolver;
+  for(const [i,id] of stationIds.entries()){
+    let row=$('stationRows').rows[i];
+    if(!row){
+      row=$('stationRows').insertRow();
+      row.dataset.station=id;
+      const header=document.createElement('th'), button=document.createElement('button');
+      header.scope='row';
+      button.textContent=stationSites[id][0];
+      button.onclick=()=>choose(stationPoint(id),true);
+      header.append(button);row.append(header);
+      for(const model of ['hrrr','mass','momentum']){
+        const field=row.insertCell();
+        field.dataset.model=model;
+        field.append(document.createElement('strong'),document.createElement('small'));
+      }
+    }
+    row.querySelector('button').setAttribute('aria-pressed',selected.station===id);
+    const values=[mass.hrrr_at_same_cells[id],mass.station_locations[id],momentum.station_locations[id]];
+    values.forEach((v,j)=>{
+      const field=row.cells[j+1];
+      field.firstChild.textContent=v.mph.toFixed(1);
+      field.lastChild.textContent=v.from_deg_true===null?'—':Math.round(v.from_deg_true)%360+'°';
+    });
+  }
+}
+async function loadStations(d) {
+  if(!$('stationCompare'))return;
+  if(stationRun && !stationRun.failed && stationRun.cycle===d.cycle && stationRun.generated===d.generated_at)return;
+  const run=stationRun={cycle:d.cycle,generated:d.generated_at};
+  showStations();
+  try{
+    const [mass,momentum]=await Promise.all(['mass','momentum'].map(key=>{
+      const url=new URL('summary.json',fieldUrl(key));
+      url.searchParams.set('t',String(Date.parse(d.generated_at)));
+      return forecastJSON(url,json=>checkSummary(json,key,d));
+    }));
+    if(stationRun!==run)return;
+    for(const [i,h] of mass.hours.entries())for(const id of stationIds){
+      const a=h.hrrr_at_same_cells[id], b=momentum.hours[i].hrrr_at_same_cells[id];
+      if(a.mph!==b.mph||a.from_deg_true!==b.from_deg_true)throw new Error('Different HRRR baselines');
+    }
+    Object.assign(run,{mass,momentum});
+  }catch{run.failed=true;}
+  if(stationRun===run)showStations();
+}
 function updateStatus(){
   if(!data)return;
   const [state,note]=freshness(data,Date.now());
@@ -263,6 +363,7 @@ function pointInfo(){
   $('pointer').style.visibility=wind.dir==='Calm'?'hidden':'visible';
   Array.from($('sites').children).forEach((el,i)=>el.setAttribute('aria-pressed',places[i]===a));
   Array.from($('series').children).forEach((el,i)=>el.setAttribute('aria-current',i===index));
+  showStations();
 }
 function series(){
   const values=data.hours.map(h=>sample(h,selected));
@@ -379,7 +480,8 @@ function mount(d){
   const [x0,y0]=projected?[d.x0,d.y0]:utm(d.bounds.west,d.bounds.south);
   places=landmarks.map(([name,e,n,side])=>({name,side,x:(e-x0)/d.resolution_m,y:d.height-(n-y0)/d.resolution_m}))
     .filter(p=>p.x>=0&&p.x<d.width&&p.y>=0&&p.y<d.height);
-  selected=places.find(p=>p.name===old?.name)||(old?.name==='Map point'?cell(old.x,old.y):places[0])||cell(d.width/2,d.height/2);
+  selected=old?.station?stationPoint(old.station):
+    places.find(p=>p.name===old?.name)||(old?.name==='Map point'?cell(old.x,old.y):places[0])||cell(d.width/2,d.height/2);
   $('sites').replaceChildren(...places.map(p=>{
     const button=document.createElement('button');button.textContent=p.name;
     button.onclick=()=>choose(p,true);
@@ -399,7 +501,7 @@ function mount(d){
   $('height').textContent=d.height_m+' m';
   $('solver').textContent=String(d.solver||'mass_conservation').replaceAll('_',' ');
   const init=Date.parse(d.cycle);
-  $('cycle').textContent='HRRR '+cycleText(init)+' initialized '+stamp(init);
+  $('cycle').textContent='HRRR '+cycleText(init)+' initialized '+stamp(init)+' · Valid through '+stamp(Date.parse(d.hours.at(-1).valid_time));
   $('generated').textContent='WindNinja '+(d.windninja_version?d.windninja_version+' ':'')+'generated '+stamp(Date.parse(d.generated_at));
   $('provenance').href=new URL('files/provenance.json',fieldUrl(activeSolver)).href;
   $('provenance').hidden=false;
@@ -421,7 +523,7 @@ async function forecastJSON(source,validate){
   const attempts=[raw];
   if(raw.hostname==='raw.githubusercontent.com'){
     const path=raw.pathname.split('/breck-wind-data/')[1];
-    if(['latest.json','momentum/latest.json','files/provenance.json','momentum/files/provenance.json'].includes(path)){
+    if(['latest.json','momentum/latest.json','summary.json','momentum/summary.json','files/provenance.json','momentum/files/provenance.json'].includes(path)){
       const api=new URL(path,route);
       api.searchParams.set('ref','breck-wind-data');
       const retry=new URL(raw);
@@ -500,6 +602,7 @@ async function load(target=activeSolver){
     loading=false;modelUI();
     $('refresh').disabled=$('retry').disabled=false;
     updateStatus();
+    if(data)loadStations(data);
   }
 }
 $('ramp').style.background='linear-gradient(to right,'+scale.join(',')+')';

@@ -24,7 +24,17 @@ const localTime = {timeZone: 'America/Denver', month: 'short', day: 'numeric', h
 const fullDate = new Intl.DateTimeFormat('en-US', {...localTime, year: 'numeric'});
 const shortDate = new Intl.DateTimeFormat('en-US', localTime);
 const stamp = iso => fullDate.format(new Date(iso));
+function reportAge() {
+  if (!report) return;
+  const age = Date.now() - Date.parse(report.generated_utc);
+  const warning = byId('reportWarning');
+  const message = age < -300000 ? 'This report is ahead of the device clock. Check the time settings.' :
+    age >= 3 * 3600000 ? 'Stale scorecard. The last update was at least three hours ago. Station conditions may have changed.' : '';
+  if (warning.textContent !== message) warning.textContent = message;
+  warning.hidden = !message;
+}
 function stations() {
+  byId('stationAsOf').textContent = 'Status as of ' + stamp(report.generated_utc);
   const container = byId('freshness');
   container.replaceChildren();
   for (const [id, name] of Object.entries(names)) {
@@ -33,7 +43,7 @@ function stations() {
     card.dataset.station = id;
     card.dataset.status = site.status;
     add(card, 'strong', name);
-    add(card, 'span', site.status[0].toUpperCase() + site.status.slice(1));
+    add(card, 'span', site.status === 'current' ? 'Recent at update' : site.status[0].toUpperCase() + site.status.slice(1));
     add(card, 'small', site.last_wind_utc ? stamp(site.last_wind_utc) : 'No usable wind time');
   }
 }
@@ -64,6 +74,47 @@ function matches() {
     }
   }
 }
+let band = 'all';
+function calibration() {
+  const block = byId('calibration');
+  const test = report.speed_trial;
+  const site = test?.stations?.[station.value];
+  const scores = site?.[band];
+  const methods = {hrrr: 'HRRR', adjusted: 'Adjusted HRRR', mass: 'Mass', momentum: 'Momentum'};
+  block.hidden = kind.value !== 'forecast' || test?.version !== 'hrrr10-cell-speed-v1' ||
+    !Number.isInteger(scores?.n) || !Object.keys(methods).every(k => scores.models?.[k]);
+  if (block.hidden) return;
+  const title = names[station.value] || 'All stations';
+  byId('trialCount').textContent = title + ' · ' + scores.n + ' matched station-hour' + (scores.n === 1 ? '' : 's');
+  byId('trialProgress').textContent = site.issued + ' issued across all speeds · ' + site.pending + ' awaiting hour end';
+  const table = byId('trialRows');
+  table.replaceChildren();
+  byId('trialTable').hidden = !scores.n;
+  const all = band === 'all';
+  for (const cell of byId('trialTable').querySelectorAll('thead th:nth-child(n+4)')) cell.hidden = !all;
+  if (scores.n) {
+    for (const [key, label] of Object.entries(methods)) {
+      const m = scores.models[key];
+      const row = add(table, 'tr', '');
+      row.dataset.model = key;
+      add(row, 'th', label).scope = 'row';
+      add(row, 'td', number(m.mae_mph));
+      add(row, 'td', (m.bias_mph > 0 ? '+' : '') + number(m.bias_mph));
+      if (all) for (const field of ['hits','misses','false_alarms']) add(row, 'td', m[field]);
+    }
+  }
+  byId('trialNote').textContent = !scores.n ? 'No completed matches in this speed range yet.' :
+    scores.n < 24 ? 'Small sample. Check several storms before drawing conclusions.' : '';
+}
+for (const button of byId('speedBands').querySelectorAll('button')) {
+  button.onclick = () => {
+    band = button.dataset.band;
+    for (const item of byId('speedBands').querySelectorAll('button')) {
+      item.setAttribute('aria-pressed', String(item === button));
+    }
+    calibration();
+  };
+}
 function render() {
   const selected = report.scores[kind.value];
   const score = selected[station.value];
@@ -75,6 +126,12 @@ function render() {
   const counts = [score.n_direction + ' direction', score.n_vector + ' vector'];
   for (const [status, count] of Object.entries(score.exclusions)) counts.push(count + ' ' + status);
   byId('samples').textContent = counts.join(' · ');
+  // A display reminder only. Station-hours are correlated within a storm.
+  const warning = byId('sampleWarning');
+  warning.textContent = !score.n ? 'No matched station-hours for this selection.' :
+    score.n < 24 ? 'Small sample. A single storm can drive these differences. Compare several storms before choosing a model.' :
+    score.n_direction < 24 ? 'Direction has fewer than 24 matches. Treat that comparison as preliminary.' : '';
+  warning.hidden = !warning.textContent;
   const table = byId('scores');
   table.replaceChildren();
   for (const [key, label] of Object.entries(models)) {
@@ -87,6 +144,7 @@ function render() {
     add(row, 'td', number(stats.vector_rmse_mph));
   }
   matches();
+  calibration();
 }
 async function download() {
   for (const url of [SCORE_URL, SCORE_API]) {
@@ -116,7 +174,8 @@ async function refresh() {
   try {
     const next = await download();
     if (!report) kind.value = next.scores.forecast.all.n > 0 ? 'forecast' : 'hindcast';
-    report = next;
+    if (!report || Date.parse(next.generated_utc) >= Date.parse(report.generated_utc)) report = next;
+    reportAge();
     stations();
     render();
     status.textContent = 'Updated ' + stamp(report.generated_utc) + ' · ' + report.window_days + '-day window';
@@ -132,4 +191,6 @@ byId('source').href = SCORE_URL;
 kind.addEventListener('change', render);
 station.addEventListener('change', render);
 byId('retry').addEventListener('click', refresh);
+setInterval(reportAge, 60000);
+document.addEventListener('visibilitychange', reportAge);
 refresh();

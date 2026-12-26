@@ -33,6 +33,7 @@ button:disabled{opacity:.5}
 summary{font-weight:700;cursor:pointer}
 #context{padding:10px 12px;margin:14px 0;background:#e7f4f0;color:#17594c;border-radius:8px}
 #context[data-kind=hindcast]{background:#fff3dc;color:#774910}
+.caution{background:#fff3dc;color:#75460b;border-left:3px solid #bb7917;padding:8px 10px;border-radius:4px}
 #freshness{margin-top:12px;align-items:stretch}
 #freshness div{flex:1;border-left:3px solid #d39937;padding-left:11px}
 #freshness div[data-status=current]{border-color:#0b8475}
@@ -46,6 +47,15 @@ td:last-child,th:last-child{padding-right:0}
 thead{color:var(--muted);font-size:13px;line-height:1.25}
 th small,td small{display:block;font-weight:400;font-size:12px}
 #recent td:nth-child(2){color:var(--accent);font-weight:700;background:#f0f9f6}
+#calibration .tag{margin-bottom:4px}
+#speedBands{display:flex;gap:3px;padding:3px;background:#edf3f0;border-radius:11px;margin:12px 0}
+#speedBands button{flex:1;background:none;border:0;min-height:40px;padding:0 3px}
+#speedBands button[aria-pressed=true]{color:#fff;background:var(--accent)}
+#calibration tr[data-model=adjusted]{background:#eaf7f3;color:var(--accent);font-weight:700}
+#calibration th{overflow-wrap:anywhere}
+#calibration [hidden]{display:none!important}
+#calibration a{display:inline-block;padding-top:7px;font-size:14px}
+#trialCount{font-weight:600;color:var(--ink)}
 footer{padding:15px 0}
 @media(max-width:620px){
  .mast{gap:6px;font-size:14px;min-height:56px}.mast svg{width:31px}.mast a{font-size:13px}
@@ -59,7 +69,7 @@ footer{padding:15px 0}
 }
 @media(max-width:375px){.mast svg{display:none}section{padding:10px}table{font-size:12px}thead{font-size:10px}}
 </style>
-<script defer src="./scores.js"></script>
+<script defer src="./scores.js?v=3"></script>
 </head>
 <body>
 <header><div class="shell mast">
@@ -73,6 +83,7 @@ Mountain WindNinja<a href="./">← Wind map</a>
 <div class="title"><div><div class="tag">Breckenridge · Colorado</div><h1>Station verification</h1></div><button id="retry">Refresh</button></div>
 <p><a href="./trial.html"><strong>30-day wind comparison →</strong></a> HRRR, RRFS and NBM</p>
 <p id="status" role="status">Loading the station scorecard…</p>
+<p id="reportWarning" class="caution" role="status" hidden></p>
 <noscript>Enable JavaScript to view the comparisons.</noscript>
 <div id="verification" hidden>
 <section aria-label="Model comparison">
@@ -87,6 +98,7 @@ Mountain WindNinja<a href="./">← Wind map</a>
 <p id="context"></p>
 <h2 id="counts" aria-live="polite"></h2>
 <p id="samples"></p>
+<p id="sampleWarning" class="caution" role="status" hidden></p>
 <table aria-label="Model errors on shared station hours">
 <thead><tr><th scope="col">Model</th><th scope="col">Speed<br>MAE</th><th scope="col">Speed<br>bias</th><th scope="col">Direction<br>MAE</th><th scope="col">Vector<br>RMSE</th></tr></thead>
 <tbody id="scores"></tbody>
@@ -95,8 +107,28 @@ Mountain WindNinja<a href="./">← Wind map</a>
 </section>
 <section>
 <h2>Station availability</h2>
-<p>Last usable wind at report time. A gap of three hours or more counts as stale.</p>
+<p id="stationAsOf"></p>
+<p>Each time is the last usable wind report. A gap of three hours or more counts as stale.</p>
 <div id="freshness"></div>
+</section>
+<section id="calibration" hidden aria-labelledby="calTitle">
+<div class="tag">Separate experiment · Live forecasts</div>
+<h2 id="calTitle">Station speed adjustment</h2>
+<p>Can a fixed multiplier improve HRRR wind speeds at each station? The wind map and original scores stay unchanged.</p>
+<div id="speedBands" role="group" aria-label="Observed hourly wind speed">
+<button data-band="all" aria-pressed="true">All speeds</button>
+<button data-band="light" aria-pressed="false">Under 15 mph</button>
+<button data-band="strong" aria-pressed="false">30+ mph</button>
+</div>
+<p id="trialCount" role="status"></p>
+<p id="trialProgress"></p>
+<table id="trialTable" aria-label="Speed errors in mph and 30 mph events on the same station-hours" hidden>
+<thead><tr><th scope="col">Model</th><th scope="col">MAE</th><th scope="col">Bias</th><th scope="col">Hits</th><th scope="col">Misses</th><th scope="col">False<br>alarms</th></tr></thead>
+<tbody id="trialRows"></tbody>
+</table>
+<p id="trialNote"></p>
+<p>Only forecasts released before the hour count. All models use the same observations. Speeds are hourly means in mph. The event threshold is 30 mph.</p>
+<a href="https://github.com/Austfi/mountain_windninja/blob/main/operations/breckenridge/STATION_VERIFICATION.md#station-speed-experiment">Training and test results →</a>
 </section>
 <section>
 <h2>Recent matches</h2>

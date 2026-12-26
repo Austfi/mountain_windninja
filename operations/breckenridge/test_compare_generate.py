@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, call, patch
 
 import numpy as np
 
@@ -73,10 +73,53 @@ class NativeGridTest(unittest.TestCase):
                     )
 
 
+class InventoryTest(unittest.TestCase):
+    def setUp(self):
+        self.cycle = datetime(2026, 12, 26, 9, tzinfo=UTC)
+        self.hours = [{"lead": 1}, {"lead": 2}, {"lead": 3}]
+        clock = self.enterContext(patch.object(c, "datetime"))
+        clock.now.return_value = self.cycle.replace(hour=9, minute=58)
+        self.enterContext(patch.object(c, "print", create=True))
+        self.get = self.enterContext(patch.object(c.requests, "get"))
+        self.sleep = self.enterContext(patch.object(c.time, "sleep"))
+
+    def test_probe_first_usable_lead_until_present(self):
+        missing, ready = MagicMock(), MagicMock()
+        missing.__enter__.return_value.status_code = 404
+        ready.__enter__.return_value.status_code = 200
+        self.get.side_effect = [missing, ready]
+        c.wait_for_rrfs(self.cycle, self.hours)
+        url = c.compare_inputs.source_url("rrfs80", self.cycle, 2) + ".idx"
+        self.assertEqual(
+            self.get.call_args_list, [call(url, stream=True, timeout=4)] * 2
+        )
+        self.sleep.assert_called_once_with(30)
+
+    def test_wait_is_bounded_and_only_for_late_inventories(self):
+        self.get.return_value.__enter__.return_value.status_code = 404
+        c.wait_for_rrfs(self.cycle, self.hours)
+        self.assertEqual(self.get.call_count, 4)
+        self.assertEqual(self.sleep.call_args_list, [call(30)] * 3)
+        self.sleep.reset_mock()
+        self.get.return_value.__enter__.return_value.status_code = 503
+        c.wait_for_rrfs(self.cycle, self.hours)
+        self.get.side_effect = c.requests.Timeout()
+        c.wait_for_rrfs(self.cycle, self.hours)
+        self.sleep.assert_not_called()
+
+    def test_skip_workflow_waits_and_unusable_leads(self):
+        for hour in (0, 12):
+            c.wait_for_rrfs(self.cycle.replace(hour=hour), [{"lead": 14}])
+        c.wait_for_rrfs(self.cycle, [{"lead": 1}])
+        self.get.assert_not_called()
+        self.sleep.assert_not_called()
+
+
 class ComparisonTest(unittest.TestCase):
     def setUp(self):
         # Simulated failures should not emit annotations on real workflow runs.
         self.enterContext(patch.object(c, "print", create=True))
+        self.probe = self.enterContext(patch.object(c, "wait_for_rrfs"))
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         root = Path(scratch.name)
@@ -235,6 +278,7 @@ class ComparisonTest(unittest.TestCase):
         before = {p: p.read_bytes() for p in self.data.rglob("*.json")}
         c.run(self.data, self.out, self.grids)
         self.verify.assert_called_once_with(self.data, persist=False)
+        self.probe.assert_called_once_with(self.cycle, self.source["hours"])
         self.terrain.assert_called_once()
         self.land.assert_called_once()
         self.assertEqual(self.solve.call_count, 24)
@@ -295,6 +339,24 @@ class ComparisonTest(unittest.TestCase):
         self.assertEqual(result["gaps"], [{"lead": 5, "reason": "rrfs80_unavailable"}])
         self.assertEqual([h["lead"] for h in result["hours"]], [3, 4, 6, 7, 8])
         self.assertEqual(self.solve.call_count, 20)
+        self.assertNotIn("request details", str(c.print.call_args_list))
+
+    def test_input_diagnostics_keep_hard_errors_and_redact_request_details(self):
+        for message, expected in (
+            ("HTTP 404 for private URL", "HTTP 404"),
+            ("Missing nbm WIND at private URL", "missing inventory field"),
+        ):
+            self.get.side_effect = c.compare_inputs.FieldUnavailable(message)
+            c.solve_hour(None, None, self.cycle, 3, {})
+            self.assertIn(
+                f"nbm 2026-01-01T19:00:00Z f03 unavailable ({expected})",
+                str(c.print.call_args),
+            )
+            self.assertNotIn("private URL", str(c.print.call_args))
+        self.get.side_effect = ValueError("wrong level")
+        with self.assertRaisesRegex(ValueError, "wrong level") as error:
+            c.solve_hour(None, None, self.cycle, 3, {})
+        self.assertIn("nbm 2026-01-01T19:00:00Z f03", error.exception.__notes__[0])
 
     def test_optional_failure_isolated_by_lead_and_model(self):
         def altered(cycle, lead, *args):

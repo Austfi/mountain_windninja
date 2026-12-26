@@ -42,7 +42,7 @@ jobs:
       - name: Test the landscape, wall roughness and station comparisons
         working-directory: operations/breckenridge
         run: |
-          python -m unittest check_landscape test_station_verify test_refresh_due
+          python -m unittest check_landscape test_station_verify test_refresh_due test_speed_trial
           python ../windninja-4-spatial/test_wall.py
       - name: Solve six hours with both solvers from one NOAA cycle
         run: python -u operations/breckenridge/generate.py --out public/data
@@ -50,6 +50,12 @@ jobs:
         run: |
           python operations/breckenridge/verify_breck.py public/data
           jq '{cycle,generated_at,vectors_checked,max_uv_error_mps,hours:[.hours[]|{valid_time,peaks}]}' public/data/summary.json
+      - name: Freeze station speed estimates before publication
+        run: |
+          python operations/breckenridge/speed_trial.py public/data || {
+            rm -f public/data/files/speed_trial.json
+            echo '::warning::No speed trial this cycle. Keeping verified map and original scores.'
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: breckenridge-wind
@@ -63,6 +69,7 @@ jobs:
           python -m playwright install chromium --only-shell
           cd operations/breckenridge
           python station_verify.py --refresh-only --prior history.json --out ../../check.json --compact ../../public/data/scorecard.json
+          python -m unittest test_report_age
           python viewer_test.py viewer --data ../../public/data --screenshots ../../screens
       - uses: actions/upload-artifact@v4
         if: always() && github.event_name == 'push'
@@ -93,6 +100,7 @@ jobs:
             forecast-data/summary.json
             forecast-data/published_at_utc.txt
             forecast-data/files/provenance.json
+            forecast-data/files/speed_trial.json
             forecast-data/momentum/summary.json
             forecast-data/momentum/files/provenance.json
           if-no-files-found: error
@@ -105,6 +113,32 @@ jobs:
           path: station-data/scorecard.json
           if-no-files-found: error
           retention-days: 31
+      - name: Check for the first station archive of a new UTC week
+        id: archive
+        run: |
+          python3 - <<'PYTHON' >> "$GITHUB_OUTPUT"
+          import json
+          import os
+          from datetime import datetime
+          from pathlib import Path
+
+          def week(report):
+              return datetime.fromisoformat(report["generated_utc"]).isocalendar()[:2]
+
+          path = Path(os.environ["RUNNER_TEMP"]) / "prior-scores.json"
+          prior = json.loads(path.read_bytes()) if path.exists() else {}
+          current = json.loads(Path("station-data/verification.json").read_bytes())
+          if "speed_trial" not in prior or week(prior) != week(current):
+              print("save=true")
+          PYTHON
+      - uses: actions/upload-artifact@v4
+        if: steps.archive.outputs.save == 'true'
+        with:
+          name: weekly-station-verification
+          path: station-data/verification.json
+          if-no-files-found: error
+          retention-days: 90
+          compression-level: 9
   check-live:
     needs: publish
     if: "!cancelled() && needs.publish.result == 'success' && github.event_name != 'schedule'"

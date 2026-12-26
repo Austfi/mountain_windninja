@@ -38,6 +38,7 @@ summary{font-weight:700;cursor:pointer}
 #cohorts button[aria-pressed=true]{background:var(--accent);color:#fff}
 #armSummary,#firstValid,#reference{font-size:13px}
 #reference{color:var(--accent);font-weight:650}
+.caution{background:#fff3dc;color:#75460b;border-left:3px solid #bb7917;padding:8px 10px;border-radius:4px}
 tr[data-model="hrrr80_50"],tr[data-model="hrrr_profile"]{background:#eef8f6}
 #stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 #stats strong{display:block;font-size:clamp(19px,3.6vw,27px);line-height:1.2;color:var(--accent);letter-spacing:-.025em}
@@ -91,7 +92,7 @@ footer a{display:inline-block;margin-right:14px}
 @media(max-width:420px){.mast svg{display:none}.mast{font-size:13px}nav{gap:8px}nav a{font-size:12px}}
 @media(max-width:375px){section{padding:10px}table{font-size:12px}thead{font-size:10px}#stats small{font-size:11px}.filters select{font-size:14px}}
 </style>
-<script defer src="./trial.js?v=2"></script>
+<script defer src="./trial.js?v=3"></script>
 </head>
 <body>
 <header><div class="shell mast">
@@ -104,6 +105,7 @@ Mountain WindNinja<nav><a href="./">Wind map</a><a href="verification.html">Veri
 <main class="shell">
 <div class="title"><div><div class="tag">Breckenridge · Colorado</div><h1>30-day wind comparison</h1></div><button id="retry">Refresh</button></div>
 <p id="status" role="status">Checking for the latest report…</p>
+<p id="reportWarning" class="caution" role="status" hidden></p>
 <noscript>Enable JavaScript to compare issued wind forecasts.</noscript>
 <div id="trial" hidden>
 <section aria-label="Trial progress">
@@ -112,8 +114,8 @@ Mountain WindNinja<nav><a href="./">Wind map</a><a href="verification.html">Veri
 <button id="original" aria-pressed="true">Original 6</button>
 </div>
 <div id="stats">
-<div><strong id="matched"></strong><small>Matched hours</small></div>
-<div><strong id="issuedCount"></strong><small>Issued hours</small></div>
+<div><strong id="matched"></strong><small>Matched station-hours</small></div>
+<div><strong id="issuedCount"></strong><small>Issued station-hours</small></div>
 <div><strong id="cycles"></strong><small>Cycles</small></div>
 </div>
 <p id="coverage"></p><p id="range"></p><p id="firstValid" hidden></p>
@@ -135,7 +137,9 @@ Mountain WindNinja<nav><a href="./">Wind map</a><a href="verification.html">Veri
 <label>Wind from<select id="sector"></select></label>
 </div>
 <h2 id="counts" aria-live="polite"></h2>
-<p id="samples"></p><p id="reference"></p>
+<p id="samples"></p>
+<p id="sampleWarning" class="caution" role="status" hidden></p>
+<p id="reference"></p>
 <table aria-label="Errors and events on matched station-hours">
 <thead><tr id="measure"></tr></thead>
 <tbody id="scores"></tbody>
@@ -161,7 +165,8 @@ Mountain WindNinja<nav><a href="./">Wind map</a><a href="verification.html">Veri
 </div>
 <section>
 <h2>Station availability</h2>
-<p>Last usable wind at report time. A gap of three hours or more counts as stale.</p>
+<p id="stationAsOf"></p>
+<p>Each time is the last usable wind report. A gap of three hours or more counts as stale.</p>
 <div id="freshness"></div>
 </section>
 <details>

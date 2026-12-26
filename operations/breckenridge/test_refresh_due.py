@@ -9,8 +9,10 @@ class ScheduleTests(unittest.TestCase):
     def setUp(self):
         self.now = datetime(2026, 12, 26, 15, 43, tzinfo=UTC)
         self.run = dict(
-            status="pass", replay=False,
-            cycle="2026-12-26T14:00:00Z", generated_at="2026-12-26T15:21:00Z",
+            status="pass",
+            replay=False,
+            cycle="2026-12-26T14:00:00Z",
+            generated_at="2026-12-26T15:21:00Z",
             hours=[{"valid_time": f"2026-12-26T{h}:00:00Z"} for h in range(15, 21)],
         )
 
@@ -21,7 +23,8 @@ class ScheduleTests(unittest.TestCase):
     def test_old_or_incomplete_coverage_does_not_block_recovery(self):
         for change in [
             {"cycle": "2026-12-26T13:00:00Z"},
-            {"status": "failed"}, {"replay": True},
+            {"status": "failed"},
+            {"replay": True},
             {"generated_at": "2026-12-26T15:50:00Z"},
             {"generated_at": "2026-12-26T14:58:00Z"},
             {"hours": self.run["hours"][:-1]},
@@ -35,5 +38,5 @@ class ScheduleTests(unittest.TestCase):
         get.side_effect = TimeoutError
         self.assertTrue(scheduled_run(self.now))
         get.side_effect = None
-        get.return_value.__enter__.return_value.read.return_value = b'{}'
+        get.return_value.__enter__.return_value.read.return_value = b"{}"
         self.assertTrue(scheduled_run(self.now))
