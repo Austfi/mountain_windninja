@@ -1,0 +1,425 @@
+{
+  "status": "pass",
+  "cycle": "2026-12-26T18:00:00Z",
+  "generated_at": "2026-12-26T19:46:12Z",
+  "description": "Nearest 100 m cells, nominal height 10 m above the roughness elements. Model wind only.",
+  "solver": "momentum",
+  "replay": false,
+  "windninja_version": "4.0.0",
+  "ground_model": "breck-wall-v1",
+  "vegetation": "landfire_2025",
+  "height_m": 10,
+  "height_reference": "above vegetation",
+  "windninja_image": "ghcr.io/austfi/mountain-windninja@sha256:f9217a4b8a660c9d83dc4ee41c45f278ebf1676f469e81563f9651b3367ac3aa",
+  "landscape_sha256": "4190bc2e83c55d4859468d355915e550cbe39d53e0dece24ee13f64326054a1d",
+  "vectors_checked": 60000,
+  "max_uv_error_mps": 7.0546e-05,
+  "peaks": {
+    "Peak 6": {
+      "index": 2841,
+      "distance_m": 21.4,
+      "grid_elevation_m": 3827,
+      "gnis_id": 179626
+    },
+    "Peak 7": {
+      "index": 4546,
+      "distance_m": 8.5,
+      "grid_elevation_m": 3860,
+      "gnis_id": 179627
+    },
+    "Peak 8": {
+      "index": 5148,
+      "distance_m": 41.6,
+      "grid_elevation_m": 3944,
+      "gnis_id": 179628
+    },
+    "Peak 9": {
+      "index": 7546,
+      "distance_m": 29.0,
+      "grid_elevation_m": 4005,
+      "gnis_id": 179647
+    },
+    "Peak 10": {
+      "index": 8448,
+      "distance_m": 49.5,
+      "grid_elevation_m": 4128,
+      "gnis_id": 179648
+    }
+  },
+  "stations": {
+    "CABP6": {
+      "index": 2841,
+      "distance_m": 18.1,
+      "grid_elevation_m": 3827,
+      "label": "Peak 6"
+    },
+    "CABP8": {
+      "index": 5148,
+      "distance_m": 40.4,
+      "grid_elevation_m": 3944,
+      "label": "Peak 8"
+    },
+    "CAHSB": {
+      "index": 4958,
+      "distance_m": 51.7,
+      "grid_elevation_m": 3567,
+      "label": "Horseshoe Bowl"
+    }
+  },
+  "hours": [
+    {
+      "valid_time": "2026-12-26T19:00:00Z",
+      "lead": 1,
+      "grid_mph": {
+        "min": 0.22,
+        "max": 35.48,
+        "mean": 10.49
+      },
+      "peaks": {
+        "Peak 6": {
+          "mph": 15.14,
+          "from_deg_true": 289.3
+        },
+        "Peak 7": {
+          "mph": 14.73,
+          "from_deg_true": 278.3
+        },
+        "Peak 8": {
+          "mph": 9.13,
+          "from_deg_true": 293.3
+        },
+        "Peak 9": {
+          "mph": 8.86,
+          "from_deg_true": 274.3
+        },
+        "Peak 10": {
+          "mph": 17.48,
+          "from_deg_true": 280.3
+        }
+      },
+      "station_locations": {
+        "CABP6": {
+          "mph": 15.14,
+          "from_deg_true": 289.3
+        },
+        "CABP8": {
+          "mph": 9.13,
+          "from_deg_true": 293.3
+        },
+        "CAHSB": {
+          "mph": 9.18,
+          "from_deg_true": 353.3
+        }
+      },
+      "hrrr_at_same_cells": {
+        "CABP6": {
+          "mph": 13.3,
+          "from_deg_true": 288.8
+        },
+        "CABP8": {
+          "mph": 14.82,
+          "from_deg_true": 291.0
+        },
+        "CAHSB": {
+          "mph": 15.14,
+          "from_deg_true": 293.9
+        }
+      }
+    },
+    {
+      "valid_time": "2026-12-26T20:00:00Z",
+      "lead": 2,
+      "grid_mph": {
+        "min": 0.06,
+        "max": 27.44,
+        "mean": 8.34
+      },
+      "peaks": {
+        "Peak 6": {
+          "mph": 11.67,
+          "from_deg_true": 292.3
+        },
+        "Peak 7": {
+          "mph": 9.85,
+          "from_deg_true": 284.3
+        },
+        "Peak 8": {
+          "mph": 7.05,
+          "from_deg_true": 296.3
+        },
+        "Peak 9": {
+          "mph": 10.76,
+          "from_deg_true": 297.3
+        },
+        "Peak 10": {
+          "mph": 8.3,
+          "from_deg_true": 283.3
+        }
+      },
+      "station_locations": {
+        "CABP6": {
+          "mph": 11.67,
+          "from_deg_true": 292.3
+        },
+        "CABP8": {
+          "mph": 7.05,
+          "from_deg_true": 296.3
+        },
+        "CAHSB": {
+          "mph": 7.93,
+          "from_deg_true": 347.3
+        }
+      },
+      "hrrr_at_same_cells": {
+        "CABP6": {
+          "mph": 11.09,
+          "from_deg_true": 286.1
+        },
+        "CABP8": {
+          "mph": 11.67,
+          "from_deg_true": 287.3
+        },
+        "CAHSB": {
+          "mph": 10.82,
+          "from_deg_true": 295.2
+        }
+      }
+    },
+    {
+      "valid_time": "2026-12-26T21:00:00Z",
+      "lead": 3,
+      "grid_mph": {
+        "min": 0.04,
+        "max": 27.54,
+        "mean": 6.95
+      },
+      "peaks": {
+        "Peak 6": {
+          "mph": 9.67,
+          "from_deg_true": 275.3
+        },
+        "Peak 7": {
+          "mph": 11.31,
+          "from_deg_true": 271.3
+        },
+        "Peak 8": {
+          "mph": 6.26,
+          "from_deg_true": 290.3
+        },
+        "Peak 9": {
+          "mph": 13.8,
+          "from_deg_true": 271.3
+        },
+        "Peak 10": {
+          "mph": 14.68,
+          "from_deg_true": 284.3
+        }
+      },
+      "station_locations": {
+        "CABP6": {
+          "mph": 9.67,
+          "from_deg_true": 275.3
+        },
+        "CABP8": {
+          "mph": 6.26,
+          "from_deg_true": 290.3
+        },
+        "CAHSB": {
+          "mph": 4.97,
+          "from_deg_true": 358.3
+        }
+      },
+      "hrrr_at_same_cells": {
+        "CABP6": {
+          "mph": 11.35,
+          "from_deg_true": 274.6
+        },
+        "CABP8": {
+          "mph": 12.23,
+          "from_deg_true": 274.9
+        },
+        "CAHSB": {
+          "mph": 11.91,
+          "from_deg_true": 281.7
+        }
+      }
+    },
+    {
+      "valid_time": "2026-12-26T22:00:00Z",
+      "lead": 4,
+      "grid_mph": {
+        "min": 0.06,
+        "max": 28.78,
+        "mean": 7.33
+      },
+      "peaks": {
+        "Peak 6": {
+          "mph": 10.13,
+          "from_deg_true": 277.3
+        },
+        "Peak 7": {
+          "mph": 11.95,
+          "from_deg_true": 271.3
+        },
+        "Peak 8": {
+          "mph": 6.51,
+          "from_deg_true": 290.3
+        },
+        "Peak 9": {
+          "mph": 14.26,
+          "from_deg_true": 271.3
+        },
+        "Peak 10": {
+          "mph": 15.64,
+          "from_deg_true": 284.3
+        }
+      },
+      "station_locations": {
+        "CABP6": {
+          "mph": 10.13,
+          "from_deg_true": 277.3
+        },
+        "CABP8": {
+          "mph": 6.51,
+          "from_deg_true": 290.3
+        },
+        "CAHSB": {
+          "mph": 5.45,
+          "from_deg_true": 358.3
+        }
+      },
+      "hrrr_at_same_cells": {
+        "CABP6": {
+          "mph": 11.48,
+          "from_deg_true": 273.1
+        },
+        "CABP8": {
+          "mph": 12.85,
+          "from_deg_true": 274.9
+        },
+        "CAHSB": {
+          "mph": 13.46,
+          "from_deg_true": 280.5
+        }
+      }
+    },
+    {
+      "valid_time": "2026-12-26T23:00:00Z",
+      "lead": 5,
+      "grid_mph": {
+        "min": 0.06,
+        "max": 23.86,
+        "mean": 5.69
+      },
+      "peaks": {
+        "Peak 6": {
+          "mph": 9.46,
+          "from_deg_true": 266.3
+        },
+        "Peak 7": {
+          "mph": 9.16,
+          "from_deg_true": 267.3
+        },
+        "Peak 8": {
+          "mph": 7.65,
+          "from_deg_true": 293.3
+        },
+        "Peak 9": {
+          "mph": 10.84,
+          "from_deg_true": 268.3
+        },
+        "Peak 10": {
+          "mph": 9.93,
+          "from_deg_true": 279.3
+        }
+      },
+      "station_locations": {
+        "CABP6": {
+          "mph": 9.46,
+          "from_deg_true": 266.3
+        },
+        "CABP8": {
+          "mph": 7.65,
+          "from_deg_true": 293.3
+        },
+        "CAHSB": {
+          "mph": 1.63,
+          "from_deg_true": 24.3
+        }
+      },
+      "hrrr_at_same_cells": {
+        "CABP6": {
+          "mph": 10.84,
+          "from_deg_true": 265.5
+        },
+        "CABP8": {
+          "mph": 11.76,
+          "from_deg_true": 267.2
+        },
+        "CAHSB": {
+          "mph": 12.54,
+          "from_deg_true": 273.9
+        }
+      }
+    },
+    {
+      "valid_time": "2026-12-27T00:00:00Z",
+      "lead": 6,
+      "grid_mph": {
+        "min": 0.02,
+        "max": 20.25,
+        "mean": 4.12
+      },
+      "peaks": {
+        "Peak 6": {
+          "mph": 7.11,
+          "from_deg_true": 268.3
+        },
+        "Peak 7": {
+          "mph": 0.32,
+          "from_deg_true": null
+        },
+        "Peak 8": {
+          "mph": 5.66,
+          "from_deg_true": 268.3
+        },
+        "Peak 9": {
+          "mph": 7.29,
+          "from_deg_true": 258.3
+        },
+        "Peak 10": {
+          "mph": 11.21,
+          "from_deg_true": 279.3
+        }
+      },
+      "station_locations": {
+        "CABP6": {
+          "mph": 7.11,
+          "from_deg_true": 268.3
+        },
+        "CABP8": {
+          "mph": 5.66,
+          "from_deg_true": 268.3
+        },
+        "CAHSB": {
+          "mph": 1.62,
+          "from_deg_true": 53.3
+        }
+      },
+      "hrrr_at_same_cells": {
+        "CABP6": {
+          "mph": 8.45,
+          "from_deg_true": 269.0
+        },
+        "CABP8": {
+          "mph": 8.29,
+          "from_deg_true": 266.2
+        },
+        "CAHSB": {
+          "mph": 8.96,
+          "from_deg_true": 272.9
+        }
+      }
+    }
+  ]
+}
