@@ -257,10 +257,21 @@ def ascii_grid(path, grid, transform):
 
 def solve(root, valid, speed, direction, momentum, *, input_height=10, tag=""):
     check(
-        (input_height, tag) in {(10, ""), (80, "hrrr80"), (80, "rrfs80")}
+        (input_height, tag)
+        in {
+            (10, ""),
+            (80, "hrrr80"),
+            (80, "rrfs80"),
+            (80, "hrrr80_50"),
+            (80, "hrrr_profile"),
+        }
         and (not momentum or not tag),
         "Unrecognized solver input",
     )
+    # Only the dedicated mesh experiment changes horizontal resolution.
+    # Hold the landscape, forcing grid and 10 km comparison footprint fixed.
+    mesh_m = 50 if tag == "hrrr80_50" else 100
+    side = 10000 // mesh_m
     name = valid.strftime("%Y%m%d%H") + ("_momentum" if momentum else "_mass")
     if tag:
         name += "_" + tag
@@ -284,7 +295,7 @@ day = {valid.day}
 hour = {valid.hour}
 minute = 0
 time_zone = UTC
-mesh_resolution = 100.0
+mesh_resolution = {mesh_m:.1f}
 units_mesh_resolution = m
 momentum_flag = {str(momentum).lower()}
 {"number_of_iterations = 300" if momentum else ""}
@@ -330,7 +341,9 @@ output_path = /data/{name}/out
     try:
         result = subprocess.run(
             cmd,
-            timeout=950,
+            # Bound optional runs so a stalled experiment cannot consume
+            # the entire workflow budget for the six reference forecasts.
+            timeout=150 if tag in ("hrrr80_50", "hrrr_profile") else 950,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -371,19 +384,20 @@ output_path = /data/{name}/out
         check(
             s.transform == a.transform
             and s.shape == a.shape
-            and min(s.shape) >= 120
-            and np.isclose(s.transform.a, 100)
-            and np.isclose(s.transform.e, -100),
+            and min(s.shape) * mesh_m >= 12000
+            and np.isclose(s.transform.a, mesh_m)
+            and np.isclose(s.transform.e, -mesh_m),
             f"Unexpected solver grid: {s.shape} {s.transform}",
         )
         print(name, "native grid", s.shape, list(s.transform)[:6])
         col, row = (~s.transform) * (CX - 5000, CY + 5000)
-        window = rio.windows.Window(round(col), round(row), 100, 100)
+        window = rio.windows.Window(round(col), round(row), side, side)
         t = s.window_transform(window)
         mph = s.read(1, window=window).astype(float)
         angle = a.read(1, window=window).astype(float)
     check(
-        0 <= mph.min()
+        mph.shape == angle.shape == (side, side)
+        and 0 <= mph.min()
         and 0 < mph.max() < 280
         and 0 <= angle.min()
         and angle.max() <= 360,
@@ -393,7 +407,7 @@ output_path = /data/{name}/out
     lon, lat = UTM(*(t * (x + 0.5, y + 0.5)), inverse=True)
     true = (angle + UTM.get_factors(lon, lat).meridian_convergence) % 360
     check(
-        t.almost_equals(from_origin(CX - 5000, CY + 5000, 100, 100)),
+        t.almost_equals(from_origin(CX - 5000, CY + 5000, mesh_m, mesh_m)),
         "Grid misalignment",
     )
     return t, mph, true, sha(cfg.encode()), audit

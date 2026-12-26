@@ -98,15 +98,25 @@ def _fetch(url, span=None):
 
 
 def _spans(text, model, cycle, lead):
+    return _level_spans(
+        text,
+        model,
+        cycle,
+        lead,
+        f"{HEIGHT[model]} m above ground",
+        BLEND if model == "nbm" else UV,
+    )
+
+
+def _level_spans(text, model, cycle, lead, level, keys):
     rows = [s.split(":") for s in text.splitlines() if s.strip()]
     check(
         rows and all(len(r) >= 6 and r[2] == f"d={cycle:%Y%m%d%H}" for r in rows),
         "Malformed inventory or incorrect source cycle",
     )
-    level = f"{HEIGHT[model]} m above ground"
     hour = f"{lead} hour fcst"
     spans = {}
-    for key in BLEND if model == "nbm" else UV:
+    for key in keys:
         # Exclude standard deviation, percentiles, gusts, maxima and subhourly steps.
         matches = [
             i
@@ -127,12 +137,17 @@ def _spans(text, model, cycle, lead):
     return spans
 
 
-def _check_tags(tags, model, key, cycle, lead):
-    var, unit = (BLEND if model == "nbm" else UV)[key]
+def _check_tags(tags, model, key, cycle, lead, *, short_name=None):
+    if short_name is None:
+        short_name = f"{HEIGHT[model]}-HTGL"
+    if model == "hrrr_profile" and key == "HGT":
+        var, unit = "HGT", "[gpm]"
+    else:
+        var, unit = (BLEND if model == "nbm" else UV)[key]
     check(
         tags["GRIB_ELEMENT"] == var
         and tags["GRIB_UNIT"] == unit
-        and tags["GRIB_SHORT_NAME"] == f"{HEIGHT[model]}-HTGL"
+        and tags["GRIB_SHORT_NAME"] == short_name
         and tags["GRIB_PDS_PDTN"] == "0",
         f"Wrong {model} {key} variable, level, units or product",
     )
@@ -145,11 +160,11 @@ def _check_tags(tags, model, key, cycle, lead):
     )
 
 
-def _read(data, model, key, cycle, lead):
+def _read(data, model, key, cycle, lead, *, short_name=None):
     relative = grid_relative(data)
     check(relative == (model != "nbm"), f"Unexpected {model} wind frame")
     with rio.MemoryFile(data, ext=".grib2") as mem, mem.open() as src:
-        _check_tags(src.tags(1), model, key, cycle, lead)
+        _check_tags(src.tags(1), model, key, cycle, lead, short_name=short_name)
         shape, spacing = (
             ((1597, 2345), 2539.703) if model == "nbm" else ((1059, 1799), 3000)
         )
@@ -203,27 +218,34 @@ def _components(fields):
     return u, v
 
 
-def _project(fields, crs, transform, relative):
-    def warp(array):
-        out = np.empty(SHAPE, "float64")
-        reproject(
-            array,
-            out,
-            src_transform=transform,
-            src_crs=crs,
-            dst_crs=CRS,
-            dst_transform=PAD,
-            dst_nodata=np.nan,
-            resampling=Resampling.bilinear,
-        )
-        return out
+def _warp(array, crs, transform):
+    out = np.empty(SHAPE, "float64")
+    reproject(
+        array,
+        out,
+        src_transform=transform,
+        src_crs=crs,
+        dst_crs=CRS,
+        dst_transform=PAD,
+        dst_nodata=np.nan,
+        resampling=Resampling.bilinear,
+    )
+    check(np.isfinite(out).all(), "Missing projected input cells")
+    return out
 
-    u, v = map(warp, _components(fields))
+
+def _rotation(crs, relative):
     # Same rotation as generate.forcing. NBM components already refer to true north.
     y, x = np.indices(SHAPE)
     lon, lat = UTM(*(PAD * (x + 0.5, y + 0.5)), inverse=True)
     gamma = Proj(crs).get_factors(lon, lat).meridian_convergence if relative else 0
     local = UTM.get_factors(lon, lat).meridian_convergence
+    return gamma, local
+
+
+def _project(fields, crs, transform, relative):
+    u, v = (_warp(a, crs, transform) for a in _components(fields))
+    gamma, local = _rotation(crs, relative)
     speed = np.hypot(u, v)
     direction = (270 - np.degrees(np.arctan2(v, u)) + gamma - local) % 360
     check(
@@ -233,8 +255,11 @@ def _project(fields, crs, transform, relative):
     return speed, direction
 
 
-def get_field(model, cycle, lead):
+def get_field(model, cycle, lead, *, native=None):
     """Return 482x482 speed (m/s), FROM angle (UTM degrees) and matched source metadata."""
+    check(
+        native is None or (model == "hrrr80" and native == {}), "Invalid native cache"
+    )
     url = source_url(model, cycle, lead)
     spans = _spans(_fetch(url + ".idx"), model, cycle, lead)
     fields, provenance = {}, {}
@@ -252,16 +277,17 @@ def get_field(model, cycle, lead):
             "grid_relative": relative,
         }
     speed, direction = _project(fields, crs, transform, relative)
-    return (
-        speed,
-        direction,
-        {
-            "model": model,
-            "cycle": stamp(cycle),
-            "valid_time": stamp(cycle + lead * HOUR),
-            "lead": lead,
-            "height_m_agl": HEIGHT[model],
-            "url": url,
-            "fields": provenance,
-        },
-    )
+    metadata = {
+        "model": model,
+        "cycle": stamp(cycle),
+        "valid_time": stamp(cycle + lead * HOUR),
+        "lead": lead,
+        "height_m_agl": HEIGHT[model],
+        "url": url,
+        "fields": provenance,
+    }
+    if native is not None:
+        # Retain the native components for this lead only. The profile must
+        # mask subterranean pressure levels before horizontal interpolation.
+        native.update(fields=fields, geometry=geometry, metadata=metadata)
+    return speed, direction, metadata

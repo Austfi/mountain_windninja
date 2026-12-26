@@ -47,6 +47,12 @@ if (( ${#prior[@]} )); then
   for name in issue.json ledger.json.gz scorecard.json pairs.csv daily.csv; do
     git show "$old:$name" > "station-data/$name"
   done
+  # Legacy snapshots from the first hours of the original trial lack these.
+  for name in regimes.csv daily_experimental.csv; do
+    if git cat-file -e "$old:$name" 2>/dev/null; then
+      git show "$old:$name" > "station-data/$name"
+    fi
+  done
 fi
 if [[ "$TRIAL_MODE" == solve ]]; then
   jq -e --arg run "$GITHUB_RUN_ID" '.experiment_run == $run and (.pairs|length) > 0' issue.json
@@ -65,5 +71,9 @@ else
 fi
 python3 "$ledger" report "${prior[@]}" "${args[@]}" --out station-data
 jq -e '.coverage.issued > 0 and .coverage.expected == 2160' station-data/scorecard.json
+jq -e '.experimental_coverage.issued <= .coverage.issued and
+       .scores.experimental.all.overall.n <= .experimental_coverage.issued and
+       (.scores.experimental.all.overall.models|length) == 8' station-data/scorecard.json
+jq '{arm_coverage,experimental_coverage,experiment_gaps,matched:.scores.experimental.all.overall.n}' station-data/scorecard.json
 snapshot verification
 echo "Posted comparison $old" | tee -a "$GITHUB_STEP_SUMMARY"

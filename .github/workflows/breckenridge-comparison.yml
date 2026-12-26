@@ -8,11 +8,10 @@ on:
     - cron: '47 * * * *'
   workflow_dispatch:
   push:
-    branches: [ops/breckenridge-month]
+    branches: [ops/breckenridge-profile]
     paths: ['.github/workflows/breckenridge-comparison.yml', 'operations/breckenridge/compare_*.py', 'operations/breckenridge/viewer/trial*']
 permissions:
   contents: read
-  actions: read
 concurrency:
   group: breckenridge-trial-${{ github.ref }}
   cancel-in-progress: false
@@ -20,7 +19,7 @@ jobs:
   forecast:
     if: github.repository == 'Austfi/mountain_windninja'
     runs-on: ubuntu-24.04
-    timeout-minutes: 16
+    timeout-minutes: 24
     outputs:
       mode: ${{ steps.solve.outputs.mode || steps.plan.outputs.mode }}
       base: ${{ steps.plan.outputs.base }}
@@ -32,28 +31,11 @@ jobs:
         with:
           python-version: '3.12'
       - name: Get the latest verified operational grids
-        if: github.ref == 'refs/heads/main'
         uses: actions/checkout@v5
         with:
           ref: breck-wind-data
           path: primary
           persist-credentials: false
-      - name: Find a tested paired forecast on the review branch
-        id: test
-        if: github.event_name == 'push'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          run=$(gh run list --workflow breckenridge-wind.yml --branch "$GITHUB_REF_NAME" --status success --limit 1 --json databaseId --jq '.[0].databaseId')
-          [[ "$run" =~ ^[0-9]+$ ]]
-          echo "id=$run" >> "$GITHUB_OUTPUT"
-      - uses: actions/download-artifact@v5
-        if: github.event_name == 'push'
-        with:
-          name: breckenridge-wind
-          run-id: ${{ steps.test.outputs.id }}
-          github-token: ${{ github.token }}
-          path: primary
       - name: Check the trial window and skip previously issued cycles
         id: plan
         run: |
@@ -67,8 +49,8 @@ jobs:
         working-directory: operations/breckenridge
         run: |
           python -m pip install numpy==2.2.6 rasterio==1.4.3 pyproj==3.7.1 requests==2.32.5
-          python -m unittest test_compare_inputs test_compare_generate test_compare_ledger test_compare_score test_station_verify
-      - name: Solve two 80 m inputs and pair direct NBM with the operational forecast
+          python -m unittest test_compare_inputs test_compare_profile test_compare_generate test_compare_ledger test_compare_score test_station_verify
+      - name: Run the original comparison plus 50 m and height-adjusted HRRR mass
         if: steps.plan.outputs.mode == 'solve'
         id: solve
         run: |
@@ -81,7 +63,10 @@ jobs:
           fi
           if [[ "$code" != 0 ]]; then exit "$code"; fi
           python operations/breckenridge/compare_ledger.py assemble --data primary --extra extra.json --grids grids --out issue.json
-          jq '{cycle,generated_at,gaps,station_hours:(.pairs|length)}' issue.json
+          jq '{cycle,generated_at,gaps,experiment_gaps,station_hours:(.pairs|length),eight_way:([.pairs[]|select(.hrrr80_50 and .hrrr_profile)]|length)}' issue.json
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            jq -e '(.pairs|length)>0 and all(.pairs[]; .hrrr80_50 and .hrrr_profile)' issue.json
+          fi
           echo 'mode=solve' >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         if: steps.solve.outputs.mode == 'solve'
@@ -102,7 +87,8 @@ jobs:
       - name: Check the review page with real forecasts and station feeds
         if: github.event_name == 'push'
         run: |
-          python operations/breckenridge/compare_ledger.py report --issue issue.json --published-at "$(date -u +%FT%TZ)" --out test-report
+          curl --fail --retry 3 --silent --show-error -L https://raw.githubusercontent.com/Austfi/mountain_windninja/breck-wind-trial/ledger.json.gz -o prior.gz
+          python operations/breckenridge/compare_ledger.py report --prior prior.gz --issue issue.json --published-at "$(date -u +%FT%TZ)" --out test-report
           python -m pip install playwright==1.55.0
           python -m playwright install chromium --only-shell
           python operations/breckenridge/trial_browser.py --card test-report/scorecard.json
@@ -134,6 +120,8 @@ jobs:
           path: |
             station-data/ledger.json.gz
             station-data/scorecard.json
+            station-data/regimes.csv
+            station-data/daily_experimental.csv
           retention-days: 7
           if-no-files-found: error
   check-live:
@@ -148,7 +136,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Verify public station controls and all six forecasts
+      - name: Verify public station controls and paired experimental forecasts
         run: |
           python -m pip install playwright==1.55.0
           python -m playwright install chromium --only-shell

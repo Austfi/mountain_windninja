@@ -347,3 +347,104 @@ class ComparisonTests(unittest.TestCase):
                 cs.evaluate([{**pair(), **change}], {}, NOW)
         with self.assertRaises(ValueError):
             cs.evaluate([], {}, NOW.replace(tzinfo=None))
+
+
+def expanded(i=0, **kwargs):
+    r = pair(i, **kwargs)
+    r.update(hrrr80_50=point(37, 1), hrrr_profile=point(29, 315))
+    return r
+
+
+class ExpandedComparisonTests(unittest.TestCase):
+    def test_older_complete_cycle_and_leads_are_scored_independently(self):
+        rows = [
+            expanded(lead=4, mph=2),
+            expanded(lead=2, mph=23),
+            pair(lead=1, mph=30),
+            pair(1),
+            expanded(2),
+            expanded(3),
+        ]
+        del rows[4]["hrrr_profile"]
+        rows[5]["hrrr80_50"]["mph"] = -3
+        feeds = feed([(30, 315, 40)] * 4)
+        result = cs.evaluate(rows, feeds, NOW)
+        self.assertEqual(result["all"]["overall"]["n"], 4)
+        self.assertEqual(result["all"]["overall"]["models"]["mass"]["mae_mph"], 15)
+        new = result["experimental"]["all"]
+        self.assertEqual(new["overall"]["n"], 1)
+        self.assertEqual(new["overall"]["models"]["hrrr80"]["mae_mph"], 7)
+        self.assertEqual(new["overall"]["models"]["hrrr_profile"]["delta_mae_mph"], -6)
+        self.assertEqual(new["by_lead"]["1"]["n"], 0)
+        self.assertEqual(new["by_lead"]["4"]["n"], 1)
+        self.assertEqual(new["by_lead"]["2"]["n"], 1)
+        self.assertEqual([r for r in rows if r["selected_experimental"]], [rows[1]])
+        self.assertEqual(cs.evaluate(rows[::-1], feeds, NOW), result)
+
+    def test_expanded_late_supplements_cannot_replace_an_earlier_forecast(self):
+        rows = [expanded(lead=1), expanded(lead=4), expanded(1), expanded(2)]
+        rows[0]["experimental_published_at"] = sv.iso(T)
+        rows[2]["arm_published_at"] = {"hrrr80_50": sv.iso(T + H)}
+        rows[3]["experimental_published_at"] = sv.iso(T + 2 * H - timedelta(seconds=1))
+        result = cs.evaluate(rows, feed([(30, 315, 40)] * 3), NOW)
+        self.assertEqual(result["all"]["overall"]["n"], 3)
+        self.assertEqual(result["experimental"]["all"]["overall"]["n"], 2)
+        self.assertEqual(
+            [r["selected_experimental"] for r in rows], [False, True, False, True]
+        )
+        rows[3]["experimental_published_at"] = sv.iso(T + 2 * H)
+        cs.evaluate(rows, feed([(30, 315, 40)] * 3), NOW)
+        self.assertFalse(rows[3]["selected_experimental"])
+
+    def test_expanded_speed_direction_cross_and_site_counts(self):
+        samples = [
+            (4.9, 180, 10),
+            (5, 337.5, 12),
+            (15, 22.5, 42),
+            (30, 315, 50),
+            (31, None, 39),
+        ]
+        rows = [
+            expanded(i, station=sid) for sid in sv.STATIONS for i in range(len(samples))
+        ]
+        feeds = {sid: feed(samples, sid)[sid] for sid in sv.STATIONS}
+        result = cs.evaluate(rows, feeds, NOW)
+        for scores, models in (
+            (result, cs.MODELS),
+            (result["experimental"], cs.ALL_MODELS),
+        ):
+            for site in ["all", *sv.STATIONS]:
+                group = scores[site]
+                n = 3 if site == "all" else 1
+                self.assertEqual(group["overall"]["n"], n * 5)
+                self.assertEqual(set(group["overall"]["models"]), set(models))
+                self.assertEqual(group["by_speed"]["30+"]["n"], 2 * n)
+                joint = group["by_speed_direction"]
+                self.assertEqual(joint["<15"]["S"]["n"], 0)
+                self.assertEqual(joint["<15"]["N"]["n"], n)
+                self.assertEqual(joint["15–29"]["NE"]["n"], n)
+                self.assertEqual(joint["30+"]["NW"]["n"], n)
+                for sector in cs.SECTORS:
+                    self.assertEqual(
+                        sum(band[sector]["n"] for band in joint.values()),
+                        group["by_direction"][sector]["n"],
+                    )
+        strong = result["experimental"]["all"]["by_speed_direction"]["30+"]["NW"]
+        self.assertEqual(strong["models"]["hrrr80_50"]["hit"], 3)
+        self.assertEqual(strong["models"]["hrrr_profile"]["miss"], 3)
+        self.assertEqual(strong["models"]["hrrr80_50"]["direction_mae_deg"], 46)
+
+    def test_expanded_direction_qc_does_not_change_original_sample(self):
+        rows = [expanded(), expanded(1), expanded(2)]
+        rows[0]["hrrr_profile"] = point(10, None)
+        result = cs.evaluate(rows, feed([(10, 359, 20), (10, 359, 40), (0, 0, 0)]), NOW)
+        orig = result["all"]["overall"]
+        new = result["experimental"]["all"]
+        self.assertEqual(orig["n_direction"], 2)
+        self.assertEqual(orig["n_vector"], 3)
+        self.assertNotIn("missing_model_direction", orig["flags"])
+        self.assertEqual(new["overall"]["n_direction"], 1)
+        self.assertEqual(new["overall"]["n_vector"], 2)
+        self.assertEqual(new["overall"]["flags"]["missing_model_direction"], 1)
+        self.assertEqual(new["overall"]["models"]["hrrr80_50"]["direction_mae_deg"], 2)
+        self.assertEqual(new["clean"]["n"], 2)

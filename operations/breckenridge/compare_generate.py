@@ -1,7 +1,8 @@
-"""Run two additional WindNinja mass forecasts plus the NBM station benchmark.
+"""Run four WindNinja mass comparisons plus the NBM station benchmark.
 
-The current paired forecast is an immutable reference for times, grid and terrain.
-Missing upstream data omit the whole lead. Failed checks never yield a report.
+The primary forecast fixes the times, geographic footprint and landscape.
+Missing core inputs omit the lead. The two experimental runs can fail
+independently without eliminating a matched six-model forecast.
 """
 
 import argparse
@@ -18,12 +19,15 @@ import numpy as np
 from rasterio.transform import from_origin
 
 import compare_inputs
+import compare_profile
 import generate as g
 import verify_breck as qa
 from generate import check
 
 MASS = ("hrrr80", "rrfs80")
+EXPERIMENTS = ("hrrr80_50", "hrrr_profile")
 GRID = from_origin(g.CX - 5000, g.CY + 5000, 100, 100)
+FINE_GRID = from_origin(g.CX - 5000, g.CY + 5000, 50, 50)
 SCM = "f1ec520882ae50a08e5a3b251311aa7314e12443"
 
 
@@ -109,8 +113,9 @@ def valid_wind(speed, direction, shape, maximum):
     )
 
 
-def forcing(model, cycle, lead):
-    speed, direction, meta = compare_inputs.get_field(model, cycle, lead)
+def forcing(model, cycle, lead, native=None):
+    kwargs = {"native": native} if native is not None else {}
+    speed, direction, meta = compare_inputs.get_field(model, cycle, lead, **kwargs)
     valid_wind(speed, direction, (482, 482), 120)
     expected = {
         "model": model,
@@ -155,12 +160,80 @@ def sample(speed, bearing):
     }
 
 
+def experimental_forcing(model, cycle, lead, root, native, anchor):
+    speed, direction, meta = anchor
+    if model == "hrrr80_50":
+        # Change the computational mesh only. Do not resample the HRRR input.
+        return speed, direction, dict(meta, model=model)
+    check(model == "hrrr_profile", "Unknown experiment")
+    s, d, source = compare_profile.get_field(
+        cycle, lead, root / "landscape.tif", native, anchor
+    )
+    valid_wind(s, d, (482, 482), 120)
+    check(
+        source["model"] == model
+        and source["anchor"] == "hrrr80"
+        and source["method"] == compare_profile.METHOD
+        and source["url"] == meta["url"].replace("wrfsfcf", "wrfprsf")
+        and all(
+            source[k] == meta[k]
+            for k in ("cycle", "lead", "valid_time", "height_m_agl")
+        )
+        and type(source["lead"]) is int,
+        "Incompatible HRRR profile",
+    )
+    check(
+        not (np.array_equal(s, speed) and np.array_equal(d, direction)),
+        "No HRRR height adjustment",
+    )
+    return s, d, source
+
+
+def mass_output(root, grids, cycle, lead, model, field, primary_indices):
+    valid = cycle + lead * g.HOUR
+    expected = FINE_GRID if model == "hrrr80_50" else GRID
+    mesh = int(expected.a)
+    side = 10000 // mesh
+    t, mph, bearing, cfg, wall = g.solve(
+        root, valid, *field[:2], False, input_height=80, tag=model
+    )
+    check(t == expected and qa.digest(cfg) and wall == [], "Invalid 80 m mass run")
+    valid_wind(mph, bearing, (side, side), 280)
+    indices = {}
+    points = {}
+    for sid, (x, y, _) in qa.STATIONS.items():
+        col, row = ~t * (x, y)
+        check(0 <= col < side and 0 <= row < side, "Station outside grid")
+        index = int(row) * side + int(col)
+        indices[sid] = index
+        points[sid] = sample(mph.flat[index], bearing.flat[index])
+    if mesh == 100:
+        check(indices == primary_indices, "Station sample differs from primary grid")
+    out = {
+        "config_sha256": cfg,
+        "mesh_m": mesh,
+        "indices": indices,
+        "input_height_m": 80,
+        "output_height_m": 10,
+    }
+    for key, suffix, values in (("speed", "vel", mph), ("direction", "ang", bearing)):
+        filename = f"{model}_{cycle:%Y%m%d%H}_f{lead:02d}_{suffix}.asc"
+        path = grids / filename
+        g.ascii_grid(path, values, t)
+        out[key + "_file"] = filename
+        out[key + "_sha256"] = g.sha(path.read_bytes())
+    return out, points
+
+
 def solve_hour(root, grids, cycle, lead, indices):
     valid = cycle + lead * g.HOUR
     inputs = {}
+    native = {}
     for model in ("nbm", *MASS):
         try:
-            inputs[model] = forcing(model, cycle, lead)
+            inputs[model] = forcing(
+                model, cycle, lead, native if model == "hrrr80" else None
+            )
         except compare_inputs.FieldUnavailable:
             return {"lead": lead, "reason": f"{model}_unavailable"}
 
@@ -172,24 +245,36 @@ def solve_hour(root, grids, cycle, lead, indices):
             math.hypot(u, v) / 0.44704, math.degrees(math.atan2(-u, -v)) % 360
         )
     outputs = {}
-    for model in MASS:
-        t, mph, bearing, cfg, wall = g.solve(
-            root, valid, *inputs[model][:2], False, input_height=80, tag=model
-        )
-        check(t == GRID and qa.digest(cfg) and wall == [], "Invalid 80 m mass run")
-        valid_wind(mph, bearing, (100, 100), 280)
-        outputs[model] = {"config_sha256": cfg}
-        for key, suffix, field in (
-            ("speed", "vel", mph),
-            ("direction", "ang", bearing),
-        ):
-            filename = f"{model}_{cycle:%Y%m%d%H}_f{lead:02d}_{suffix}.asc"
-            path = grids / filename
-            g.ascii_grid(path, field, GRID)
-            outputs[model][key + "_file"] = filename
-            outputs[model][key + "_sha256"] = g.sha(path.read_bytes())
-        for sid, index in indices.items():
-            stations[sid][model] = sample(mph.flat[index], bearing.flat[index])
+    experiment_gaps = {}
+    for model in (*MASS, *EXPERIMENTS):
+        try:
+            field = (
+                inputs[model]
+                if model in MASS
+                else experimental_forcing(
+                    model, cycle, lead, root, native, inputs["hrrr80"]
+                )
+            )
+            output, samples = mass_output(
+                root, grids, cycle, lead, model, field, indices
+            )
+        except Exception as exc:
+            if model in MASS:
+                raise
+            # A failed optional forecast never supplies partial samples, and
+            # never replaces actual pressure data with the baseline surface run.
+            reason = (
+                "unavailable"
+                if isinstance(exc, compare_inputs.FieldUnavailable)
+                else "invalid"
+            )
+            experiment_gaps[model] = reason
+            print(f"::warning::{model} f{lead:02d} {reason} ({type(exc).__name__})")
+            continue
+        inputs[model] = field
+        outputs[model] = output
+        for sid, point in samples.items():
+            stations[sid][model] = point
     check(
         all(set(row) == set(inputs) for row in stations.values()), "Incomplete samples"
     )
@@ -199,6 +284,7 @@ def solve_hour(root, grids, cycle, lead, indices):
         "sources": {model: data[2] for model, data in inputs.items()},
         "stations": stations,
         "outputs": outputs,
+        "experiment_gaps": experiment_gaps,
     }
 
 
@@ -226,11 +312,35 @@ def build(data, root, grids):
     if not hours:
         raise NoOverlap(f"No complete comparison hours from upstream forecasts: {gaps}")
     signatures = {
-        (r["speed_sha256"], r["direction_sha256"])
+        (h["outputs"][model]["speed_sha256"], h["outputs"][model]["direction_sha256"])
         for h in hours
-        for r in h["outputs"].values()
+        for model in MASS
     }
     check(len(signatures) == len(hours) * len(MASS), "Duplicate comparison grids")
+    for h in hours:
+        for model in EXPERIMENTS:
+            out = h["outputs"].get(model)
+            if out is None:
+                continue
+            key = (out["speed_sha256"], out["direction_sha256"])
+            if key in signatures:
+                print(
+                    f"::warning::{model} f{h['lead']:02d} duplicates a comparison grid"
+                )
+                h["experiment_gaps"][model] = "invalid"
+                del h["sources"][model], h["outputs"][model]
+                for row in h["stations"].values():
+                    del row[model]
+            else:
+                signatures.add(key)
+    # Preserve only the verified artifacts. Drop partially written optional
+    # experiments and any duplicate experiments before leaving staging.
+    for h in hours:
+        for model in h["experiment_gaps"]:
+            stem = f"{model}_{cycle:%Y%m%d%H}_f{h['lead']:02d}"
+            for suffix in ("vel", "ang"):
+                for ext in ("asc", "prj"):
+                    (grids / f"{stem}_{suffix}.{ext}").unlink(missing_ok=True)
     return {
         "schema": 1,
         "cycle": g.stamp(cycle),

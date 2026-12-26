@@ -156,9 +156,13 @@ class PlanTests(unittest.TestCase):
 
     def test_only_solve_unknown_future_leads(self):
         self.assertEqual(log.plan(None, self.source, PUSH), "solve")
-        self.assertEqual(log.plan(started(), self.source, PUSH), "unchanged")
-        self.source["hours"].append({"lead": 8, "valid_time": iso(CYCLE + 8 * HOUR)})
+        # A previously issued legacy cycle can still accept experimental
+        # predictions for its unexpired leads, with their own release stamps.
         self.assertEqual(log.plan(started(), self.source, PUSH), "solve")
+        trial = log.add_issue(None, expanded(), PUSH, PUSH)[0]
+        self.assertEqual(log.plan(trial, self.source, PUSH), "unchanged")
+        self.source["hours"].append({"lead": 8, "valid_time": iso(CYCLE + 8 * HOUR)})
+        self.assertEqual(log.plan(trial, self.source, PUSH), "solve")
 
     def test_collection_stops_and_settles_without_another_forecast(self):
         trial = started()
@@ -267,6 +271,122 @@ class ReportTests(unittest.TestCase):
             path.write_bytes(gzip.compress(json.dumps(trial).encode()))
             with self.assertRaises(ValueError):
                 log.archive(path)
+
+
+def expanded(*args, arms=log.EXPERIMENTS, **kwargs):
+    candidate = issue(*args, **kwargs)
+    for row in candidate["pairs"]:
+        for model, mph in zip(log.EXPERIMENTS, (17, 11), strict=True):
+            if model in arms:
+                row[model] = dict(mph=mph, from_deg_true=267)
+    return candidate
+
+
+class ExperimentTests(unittest.TestCase):
+    def test_preserve_issue_times_and_only_supplement_future_hours(self):
+        trial = started()
+        original = deepcopy(trial)
+        late = START + SECOND
+        trial, added = log.add_issue(trial, expanded(), late, late)
+        self.assertTrue(added)
+        self.assertEqual((trial["start_utc"], trial["end_utc"]), (iso(START), iso(END)))
+        self.assertEqual(len(trial["pairs"]), 6)
+        for saved, row in zip(original["pairs"], trial["pairs"], strict=True):
+            self.assertEqual({k: row[k] for k in saved}, saved)
+            if row["lead"] == 2:
+                self.assertNotIn("hrrr80_50", row)
+            else:
+                self.assertEqual(row["experimental_published_at"], iso(late))
+                self.assertEqual(row["arm_issue"], {m: 1 for m in log.EXPERIMENTS})
+        now = START + 2 * HOUR
+        card, _ = log.update(trial, feeds(now), now, "refresh")
+        self.assertEqual(card["scores"]["all"]["overall"]["n"], 6)
+        self.assertEqual(card["scores"]["experimental"]["all"]["overall"]["n"], 3)
+        self.assertEqual(
+            card["experimental_coverage"]["first_published_utc"], iso(late)
+        )
+
+    def test_reject_overwrites_mismatched_controls_and_late_arms(self):
+        trial = started()
+        retry = PUSH + SECOND
+        self.assertFalse(log.add_issue(trial, expanded(mph=24), retry, retry)[1])
+        candidate = expanded(arms=("hrrr80_50",))
+        trial, added = log.add_issue(trial, candidate, retry, retry)
+        self.assertTrue(added)
+        attempt = expanded()
+        for row in attempt["pairs"]:
+            row["hrrr80_50"]["mph"] = 60
+        log.add_issue(trial, attempt, START, START)
+        for r in trial["pairs"]:
+            self.assertEqual(r["hrrr80_50"]["mph"], 17)
+            self.assertEqual("hrrr_profile" in r, r["lead"] == 3)
+        now = START + 2 * HOUR
+        card, _ = log.update(trial, feeds(now), now, "refresh")
+        self.assertEqual(card["arm_coverage"]["hrrr80_50"]["matched"], 6)
+        self.assertEqual(card["arm_coverage"]["hrrr_profile"]["matched"], 3)
+        self.assertEqual(card["experimental_coverage"]["issued"], 3)
+        trial["pairs"][-1]["arm_published_at"]["hrrr_profile"] = iso(PUSH)
+        with self.assertRaises(ValueError):
+            log.update(trial, feeds(now), now, "refresh")
+
+    def test_incomplete_new_arm_is_rejected_atomically(self):
+        trial = started()
+        original = deepcopy(trial)
+        candidate = expanded()
+        del candidate["pairs"][-1]["hrrr_profile"]
+        with self.assertRaises(ValueError):
+            log.add_issue(trial, candidate, PUSH + SECOND, PUSH + SECOND)
+        self.assertEqual(trial, original)
+
+    def test_control_mismatch_skips_only_the_affected_lead(self):
+        trial = started()
+        candidate = expanded(leads=(2, 3, 4))
+        candidate["pairs"][0]["mass"]["mph"] += 0.01
+        log.add_issue(trial, candidate, PUSH + SECOND, PUSH + SECOND)
+        for row in trial["pairs"]:
+            self.assertEqual("hrrr_profile" in row, row["lead"] != 2)
+        self.assertEqual(len(trial["pairs"]), 9)
+
+    def test_export_cohorts_on_different_cycles(self):
+        trial, _ = log.add_issue(None, expanded(), PUSH, PUSH)
+        log.add_issue(trial, issue(CYCLE + HOUR, (2,), mph=40), START, START)
+        now = START + 2 * HOUR
+        card, chosen = log.update(trial, feeds(now), now, "published")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            log.save(root, trial, card, chosen)
+
+            def read(name):
+                with (root / name).open() as f:
+                    return list(csv.DictReader(f))
+
+            rows = read("pairs.csv")
+            self.assertEqual(sum(r["selected_experimental"] == "1" for r in rows), 6)
+            self.assertEqual(
+                sum(r["selected_experimental"] != r["selected"] for r in rows), 6
+            )
+            self.assertEqual(len(read("daily_experimental.csv")), 2 * 4 * 8)
+            regimes = read("regimes.csv")
+            by_west = [
+                r
+                for r in regimes
+                if r["cohort"] == "experimental"
+                and r["observed_speed_mph"] == "<15"
+                and r["observed_from"] == "W"
+                and r["site"] == "CAHSB"
+            ]
+            self.assertEqual(len(by_west), 8)
+            self.assertEqual({r["n"] for r in by_west}, {"2"})
+            self.assertEqual({r["control"] for r in by_west}, {"hrrr80"})
+            self.assertEqual(log.archive(root / "ledger.json.gz"), trial)
+
+    def test_station_indices_hold_geographic_footprint_fixed(self):
+        self.assertEqual(
+            log.station_indices(50), dict(CABP6=11482, CABP8=20697, CAHSB=19716)
+        )
+        self.assertEqual(
+            log.station_indices(100), dict(CABP6=2841, CABP8=5148, CAHSB=4958)
+        )
 
 
 if __name__ == "__main__":
