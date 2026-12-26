@@ -2,7 +2,7 @@
 
 [Open the interactive map](https://austfi.github.io/breckenridge-wind/) · [3D particles](https://austfi.github.io/breckenridge-wind/particles/) · [Station verification](https://austfi.github.io/breckenridge-wind/verification.html) · [30-day wind comparison](COMPARISON.md) · [Current data](https://github.com/Austfi/mountain_windninja/tree/breck-wind-data) · [Run history](https://github.com/Austfi/mountain_windninja/actions/workflows/breckenridge-wind.yml)
 
-The hourly job selects the newest single NOAA HRRR cycle for which all six required CONUS surface forecast files are available. It checks the initialization and valid times in both the index and GRIB messages. Depending on availability, the first timestamp may be the current hour or the next hour. The page shows Mountain time and the actual HRRR lead. The job requests an update at minute 17 UTC each hour. GitHub may delay a scheduled run.
+The hourly job selects the newest single NOAA HRRR cycle for which all six required CONUS surface forecast files are available. It checks the initialization and valid times in both the index and GRIB messages. Depending on availability, the first timestamp may be the current hour or the next hour. The page shows Mountain time and the actual HRRR lead. The job requests updates at minutes 17 and 43 UTC. Scheduled runs skip the solve when a verified six-hour run was generated less than 45 minutes ago, is based on a cycle under two hours old and still has at least three hours of coverage. A failed freshness lookup requests a new run. Push and manual runs always solve. GitHub can delay or drop either scheduled run.
 
 ## Model
 

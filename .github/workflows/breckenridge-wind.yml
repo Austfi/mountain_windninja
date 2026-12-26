@@ -6,13 +6,28 @@ on:
   workflow_dispatch:
   schedule:
     - cron: '17 * * * *'
+    - cron: '43 * * * *'
 permissions:
   contents: read
 concurrency:
   group: breckenridge-wind
   cancel-in-progress: false
 jobs:
+  cadence:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      solve: ${{ steps.check.outputs.solve }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - id: check
+        run: python3 operations/breckenridge/refresh_due.py | tee -a "$GITHUB_OUTPUT"
   forecast:
+    needs: cadence
+    if: "!cancelled() && (github.event_name != 'schedule' || needs.cadence.outputs.solve != 'false')"
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -27,7 +42,7 @@ jobs:
       - name: Test the landscape, wall roughness and station comparisons
         working-directory: operations/breckenridge
         run: |
-          python -m unittest check_landscape test_station_verify
+          python -m unittest check_landscape test_station_verify test_refresh_due
           python ../windninja-4-spatial/test_wall.py
       - name: Solve six hours with both solvers from one NOAA cycle
         run: python -u operations/breckenridge/generate.py --out public/data
@@ -58,7 +73,7 @@ jobs:
           if-no-files-found: ignore
   publish:
     needs: forecast
-    if: github.repository == 'Austfi/mountain_windninja' && github.ref == 'refs/heads/main'
+    if: "!cancelled() && needs.forecast.result == 'success' && github.repository == 'Austfi/mountain_windninja' && github.ref == 'refs/heads/main'"
     permissions:
       contents: write
     runs-on: ubuntu-24.04
@@ -92,7 +107,7 @@ jobs:
           retention-days: 31
   check-live:
     needs: publish
-    if: github.event_name != 'schedule'
+    if: "!cancelled() && needs.publish.result == 'success' && github.event_name != 'schedule'"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
