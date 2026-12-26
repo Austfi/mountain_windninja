@@ -522,8 +522,15 @@ def main():
     report = compile_report(
         pairs, prior, feeds, datetime.now(UTC).replace(microsecond=0), metadata
     )
+    import mass80_trial
+
+    mass80_trial.attach(
+        report, prior, feeds, mass if args.published_at else None,
+        args.mass.parent if args.published_at else None, args.published_at,
+    )
     write_report(args.out, report)
     if args.compact:
+        report.pop("mass80_archive")
         recent = []
         for kind in KINDS:
             latest = {

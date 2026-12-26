@@ -47,6 +47,22 @@ td:last-child,th:last-child{padding-right:0}
 thead{color:var(--muted);font-size:13px;line-height:1.25}
 th small,td small{display:block;font-weight:400;font-size:12px}
 #recent td:nth-child(2){color:var(--accent);font-weight:700;background:#f0f9f6}
+#mass80{scroll-margin-top:10px}
+#mass80 h3{margin:0;font-size:17px}
+#mass80 .filters{margin:12px 0 6px}
+#mass80 .filters label{margin-left:auto;max-width:260px}
+#mass80 select{min-width:0;text-overflow:ellipsis}
+#mass80 .when{display:flex;gap:6px;margin-top:6px}
+#mass80 .when select{margin:0}
+#mass80 .when button{min-width:44px;font-size:20px}
+#mass80 tr>*:nth-child(3){background:#eef8f5;color:var(--accent);font-weight:700}
+#mass80 tr>*:last-child{padding-right:6px}
+#mass80 .input td{padding:0 0 7px;text-align:left;color:var(--muted);font-size:12px}
+#mass80 .pair>*{border:0;padding-bottom:4px}
+#mass80 .pair th{width:32%}
+#massCount{font-weight:650;color:var(--ink)}
+#massAsOf,#massIssue,#massSamples{font-size:13px}
+#mass80 a{display:inline-block;margin-top:10px;font-size:14px}
 #calibration .tag{margin-bottom:4px}
 #speedBands{display:flex;gap:3px;padding:3px;background:#edf3f0;border-radius:11px;margin:12px 0}
 #speedBands button{flex:1;background:none;border:0;min-height:40px;padding:0 3px}
@@ -63,13 +79,18 @@ footer{padding:15px 0}
  #freshness{display:grid;gap:10px}#freshness div{display:grid;grid-template-columns:auto 1fr}
  #freshness span{text-align:right}#freshness small{grid-column:1/-1}
  .filters{display:grid;grid-template-columns:1fr;gap:8px}
+ #mass80 select{padding:0 5px}
+ #mass80 .filters{grid-template-columns:minmax(0,1fr) minmax(0,1.35fr)}
+ #mass80 .filters label{width:100%}
+ #mass80 tr>*:last-child{padding-right:3px}
  select{font-size:16px}button{font-size:13px}
  table{font-size:13px}th,td{padding:8px 2px}thead,th small,td small{font-size:11px}
  p,small,footer{font-size:13px}
 }
 @media(max-width:375px){.mast svg{display:none}section{padding:10px}table{font-size:12px}thead{font-size:10px}}
+@media(max-width:350px){#mass80 .filters{grid-template-columns:1fr}#mass80 .filters label{display:flex;align-items:center;max-width:none;gap:8px}#mass80 select{flex:1;margin-top:0}}
 </style>
-<script defer src="./scores.js?v=3"></script>
+<script defer src="./scores.js?v=4"></script>
 </head>
 <body>
 <header><div class="shell mast">
@@ -82,6 +103,7 @@ Mountain WindNinja<a href="./">← Wind map</a>
 <main class="shell">
 <div class="title"><div><div class="tag">Breckenridge · Colorado</div><h1>Station verification</h1></div><button id="retry">Refresh</button></div>
 <p><a href="./trial.html"><strong>30-day wind comparison →</strong></a> HRRR, RRFS and NBM</p>
+<p><a href="#mass80"><strong>HRRR 80 m station corrections ↓</strong></a></p>
 <p id="status" role="status">Loading the station scorecard…</p>
 <p id="reportWarning" class="caution" role="status" hidden></p>
 <noscript>Enable JavaScript to view the comparisons.</noscript>
@@ -110,6 +132,47 @@ Mountain WindNinja<a href="./">← Wind map</a>
 <p id="stationAsOf"></p>
 <p>Each time is the last usable wind report. A gap of three hours or more counts as stale.</p>
 <div id="freshness"></div>
+</section>
+<section id="mass80" aria-labelledby="massTitle" hidden>
+<div class="tag">Live experiment · HRRR 80 m</div>
+<h2 id="massTitle">Station wind corrections</h2>
+<p id="massAsOf"></p>
+<p id="massWarning" class="caution" role="status" hidden></p>
+<div id="massPanel" hidden>
+<p>HRRR winds at 80 m drive the 10 m WindNinja mass forecast. We adjust speed by station and modeled wind direction, then blend in recent observations when available. Consistent observations can also shift the bearing at Peak 8 and Horseshoe Bowl. The map stays unchanged.</p>
+<div class="filters">
+<h3>Hourly forecasts</h3>
+<label>Station<select id="massStation"></select></label>
+</div>
+<p>All leads · mph · wind from true north · local time</p>
+<div id="massHours" hidden>
+<div class="when">
+<button id="massPrev" aria-label="Earlier paired forecast">‹</button>
+<select id="massValid" aria-label="Paired forecast hour"></select>
+<button id="massNext" aria-label="Later paired forecast">›</button>
+</div>
+<p id="massIssue"></p>
+<table aria-label="WindNinja mass forecasts and observations for the selected hour">
+<thead><tr><th scope="col">Station</th><th scope="col">Raw</th><th scope="col">Corrected</th><th scope="col">Observed</th></tr></thead>
+<tbody id="massPairs"></tbody>
+</table>
+</div>
+<p id="massEmpty">No paired forecasts available for this station yet.</p>
+<div class="filters">
+<h3>Paired verification</h3>
+<label>Score sample<select id="massGroup"></select></label>
+</div>
+<p id="massCount" role="status"></p>
+<p id="massSamples"></p>
+<p id="massNote" class="caution" hidden></p>
+<table id="massScores" aria-label="Errors and 30 mph events on identical station-hours" hidden>
+<thead><tr><th scope="col">Metric</th><th scope="col">Raw</th><th scope="col">Corrected</th></tr></thead>
+<tbody id="massErrors"></tbody>
+</table>
+<p>Both versions use the same completed station-hours. The default sample uses the latest forecast issued before each hour. Lead filters score each lead separately, so their counts can overlap. Recent input selects forecasts that used station observations.</p>
+<p>Positive bias means wind ran high. Events use hourly mean speed of at least 30 mph. The observed 30+ mph filter excludes possible false alarms, so event counts are hidden for that sample.</p>
+</div>
+<a href="https://github.com/Austfi/mountain_windninja/blob/main/operations/breckenridge/MASS80.md">Correction method and verification →</a>
 </section>
 <section id="calibration" hidden aria-labelledby="calTitle">
 <div class="tag">Separate experiment · Live forecasts</div>

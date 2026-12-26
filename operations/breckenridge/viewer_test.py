@@ -271,6 +271,22 @@ def check_view(page, url, mobile, screenshots):
     expect(loc('#freshness [data-station="CABP8"]')).to_be_visible()
     if screenshots:
         page.screenshot(path=screenshots / f"{label}-scores.png", full_page=True)
+    if (card.get("mass80") or {}).get("pairs"):
+        loc("#kind").select_option("forecast")
+        expect(loc("#massPanel")).to_be_visible()
+        for sid in ("CABP6", "CABP8", "CAHSB", "all"):
+            loc("#massStation").select_option(sid)
+            valid = loc("#massValid").input_value()
+            subset = [
+                p for p in card["mass80"]["pairs"]
+                if p["valid_time"] == valid and (sid == "all" or p["station"] == sid)
+            ]
+            assert subset, "Station forecast selector lost its data"
+            expect(loc("#massPairs tr.pair")).to_have_count(len(subset))
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+        print(label, "HRRR 80 m paired station forecasts", card["mass80"]["latest_cycle"], valid)
+        if screenshots:
+            loc("#mass80").screenshot(path=screenshots / f"{label}-mass80.png")
     assert not errors, errors
 
 

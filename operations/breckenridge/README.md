@@ -24,6 +24,8 @@ To reproduce, run `npm ci` and `npx vite build --config vite.breck.config.ts --m
 
 ## Compare forecasts
 
+The [paired station trial](https://austfi.github.io/breckenridge-wind/verification.html#mass80) compares unadjusted HRRR 80 m driven WindNinja mass forecasts with [direction and recent-observation corrections](MASS80.md) at the same three stations. It runs on the primary schedule and preserves both predictions before verification.
+
 Each published main-branch forecast saves a compact paired-station-forecasts artifact for 45 days. For each valid hour in summary.json, compare station_locations (WindNinja) and hrrr_at_same_cells (input HRRR) for CABP6, CABP8 and CAHSB. Both sample the same projected 100 m cell center nearest each station. The HRRR baseline interpolates the forcing vectors before the terrain solve. The input model retains its original effective resolution. Direction is omitted below 1 mph. Provenance retains the earth-relative HRRR vectors in m/s and the source cycle, lead and revision.
 
 The [30-day comparison](https://austfi.github.io/breckenridge-wind/trial.html) tests HRRR 80 m mass at 50 m and 100 m spacing and a terrain-height HRRR profile alongside the original forecasts. Compare errors at Peak 6, Peak 8 and Horseshoe Bowl by observed wind speed and direction. See the [trial methods and downloads](COMPARISON.md) for paired dates and coverage.

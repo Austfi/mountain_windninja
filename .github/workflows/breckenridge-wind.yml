@@ -43,6 +43,7 @@ jobs:
         working-directory: operations/breckenridge
         run: |
           python -m unittest check_landscape test_station_verify test_refresh_due test_speed_trial
+          python -m unittest test_mass80_source test_mass80_trial test_backtest_mass80 test_compare_score
           python ../windninja-4-spatial/test_wall.py
       - name: Solve six hours with both solvers from one NOAA cycle
         run: python -u operations/breckenridge/generate.py --out public/data
@@ -50,6 +51,15 @@ jobs:
         run: |
           python operations/breckenridge/verify_breck.py public/data
           jq '{cycle,generated_at,vectors_checked,max_uv_error_mps,hours:[.hours[]|{valid_time,peaks}]}' public/data/summary.json
+      - name: Freeze HRRR 80 m mass and corrected station forecasts together
+        run: |
+          if timeout 240s python -u operations/breckenridge/mass80_source.py public/data --out "$RUNNER_TEMP/mass80.json" &&
+             timeout 65s python operations/breckenridge/mass80_trial.py --source "$RUNNER_TEMP/mass80.json" --data public/data; then
+            jq '{version,frozen_at,forecasts:(.pairs|length)}' public/data/files/mass80.json
+          else
+            rm -f public/data/files/mass80.json
+            echo '::warning::No HRRR 80 m station pairs this cycle. Preserving the primary forecast.'
+          fi
       - name: Freeze station speed estimates before publication
         run: |
           python operations/breckenridge/speed_trial.py public/data || {
@@ -69,7 +79,7 @@ jobs:
           python -m playwright install chromium --only-shell
           cd operations/breckenridge
           python station_verify.py --refresh-only --prior history.json --out ../../check.json --compact ../../public/data/scorecard.json
-          python -m unittest test_report_age
+          python -m unittest test_report_age test_mass80_view
           python viewer_test.py viewer --data ../../public/data --screenshots ../../screens
       - uses: actions/upload-artifact@v4
         if: always() && github.event_name == 'push'
@@ -101,6 +111,7 @@ jobs:
             forecast-data/published_at_utc.txt
             forecast-data/files/provenance.json
             forecast-data/files/speed_trial.json
+            forecast-data/files/mass80.json
             forecast-data/momentum/summary.json
             forecast-data/momentum/files/provenance.json
           if-no-files-found: error
@@ -128,7 +139,7 @@ jobs:
           path = Path(os.environ["RUNNER_TEMP"]) / "prior-scores.json"
           prior = json.loads(path.read_bytes()) if path.exists() else {}
           current = json.loads(Path("station-data/verification.json").read_bytes())
-          if "speed_trial" not in prior or week(prior) != week(current):
+          if "mass80" not in prior or week(prior) != week(current):
               print("save=true")
           PYTHON
       - uses: actions/upload-artifact@v4

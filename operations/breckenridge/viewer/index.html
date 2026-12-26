@@ -8,7 +8,17 @@
 <title>Breckenridge · Mountain WindNinja</title>
 <link rel="stylesheet" href="./wind.css?v=2">
 <script defer src="./wind.js?v=2"></script>
-<style>.compare{padding:9px 0;font-size:14px;font-weight:650;text-decoration:none;white-space:nowrap}.compare:hover{text-decoration:underline}@media(max-width:520px){.compare,.models .verify{font-size:13px;padding:6px 0}}</style>
+<style>
+.reports{display:flex;flex-wrap:wrap;justify-content:end;column-gap:18px}
+.reports a{padding:9px 0;font-size:14px;font-weight:650;text-decoration:none;white-space:nowrap}
+.reports a:hover{text-decoration:underline}
+@media(max-width:650px){
+ .models{flex-direction:column;align-items:stretch;gap:0;margin-bottom:6px}
+ .switch button{flex:1}
+ .reports{justify-content:space-between;gap:4px}
+ .reports a{font-size:clamp(11px,3.25vw,14px)}
+}
+</style>
 </head>
 <body>
 <header>
@@ -36,8 +46,9 @@
       <button id="mass" aria-pressed="true">Mass</button>
       <button id="momentum" aria-pressed="false">Momentum</button>
     </div>
-    <div style="display:flex;flex-wrap:wrap;justify-content:end;column-gap:18px">
+    <div class="reports">
       <a class="verify" href="./verification.html">Verification →</a>
+      <a href="./verification.html#mass80">80 m corrections →</a>
       <a class="compare" href="./trial.html">30-day trial →</a>
     </div>
   </nav>

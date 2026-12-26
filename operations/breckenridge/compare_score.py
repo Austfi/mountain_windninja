@@ -44,7 +44,7 @@ def _snapshot(feed, now):
     return feed, fetched, observed, None
 
 
-def _observations(pair, snapshot, now, valid):
+def _observations(pair, snapshot, now, valid, models=MODELS):
     """Only a newer observation or QC decision for this hour can replace it."""
     feed, fetched, observed, failure = snapshot
     _, rows, bad = feed
@@ -97,7 +97,7 @@ def _observations(pair, snapshot, now, valid):
             flags.append("gust_below_speed")
         if reason:
             flags.append(reason)
-        if any(pair[m]["mph"] > 0 and pair[m]["from_deg_true"] is None for m in MODELS):
+        if any(pair[m]["mph"] > 0 and pair[m]["from_deg_true"] is None for m in models):
             flags.append("missing_model_direction")
     return status, sample, reason, flags
 
