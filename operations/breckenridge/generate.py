@@ -255,8 +255,12 @@ def ascii_grid(path, grid, transform):
     )
 
 
-def solve(root, valid, speed, direction, momentum):
+def solve(root, valid, speed, direction, momentum, *, input_height=10, tag=""):
+    check((input_height, tag) in {(10, ""), (80, "hrrr80"), (80, "rrfs80")}
+          and (not momentum or not tag), "Unrecognized solver input")
     name = valid.strftime("%Y%m%d%H") + ("_momentum" if momentum else "_mass")
+    if tag:
+        name += "_" + tag
     run = root / name
     (run / "out").mkdir(parents=True)
     (run / "landscape.tif").write_bytes((root / "landscape.tif").read_bytes())
@@ -268,7 +272,7 @@ initialization_method = griddedInitialization
 input_speed_grid = /data/{name}/speed.asc
 input_dir_grid = /data/{name}/dir.asc
 input_speed_units = mps
-input_wind_height = 10.0
+input_wind_height = {input_height:.1f}
 units_input_wind_height = m
 diurnal_winds = false
 year = {valid.year}

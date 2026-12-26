@@ -363,7 +363,7 @@ def verify(root, previous=None, *, momentum=False, replay=False):
     )
 
 
-def verify_pair(root, previous=None, replay=False):
+def verify_pair(root, previous=None, replay=False, *, persist=True):
     mass = verify(root, previous, replay=replay)
     foam = verify(root / "momentum", previous, momentum=True, replay=replay)
     a, b = [
@@ -401,6 +401,8 @@ def verify_pair(root, previous=None, replay=False):
             and m["config_sha256"] != n["config_sha256"],
             "Solvers share results",
         )
+    if not persist:
+        return mass, foam
     for path, obj in [(root, mass), (root / "momentum", foam)]:
         (path / "summary.json").write_text(
             json.dumps(obj, allow_nan=False, indent=2) + "\n"
