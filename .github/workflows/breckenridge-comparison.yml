@@ -6,10 +6,12 @@ on:
     types: [completed]
   schedule:
     - cron: '47 * * * *'
+    # RRFS synoptic runs at 00/12Z can arrive after the earlier checks.
+    - cron: '9 2,14 * * *'
   workflow_dispatch:
   push:
-    branches: [ops/breckenridge-profile]
-    paths: ['.github/workflows/breckenridge-comparison.yml', 'operations/breckenridge/compare_*.py', 'operations/breckenridge/viewer/trial*']
+    branches: [main, ops/breckenridge-profile]
+    paths: ['.github/workflows/breckenridge-comparison.yml']
 permissions:
   contents: read
 concurrency:
@@ -39,7 +41,7 @@ jobs:
       - name: Check the trial window and skip previously issued cycles
         id: plan
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
             echo 'mode=solve' >> "$GITHUB_OUTPUT"
           else
             bash operations/breckenridge/trial_release.sh plan
@@ -50,13 +52,48 @@ jobs:
         run: |
           python -m pip install numpy==2.2.6 rasterio==1.4.3 pyproj==3.7.1 requests==2.32.5
           python -m unittest test_compare_inputs test_compare_profile test_compare_generate test_compare_ledger test_compare_score test_station_verify
+      - name: Allow delayed 00Z and 12Z RRFS files to arrive
+        if: steps.plan.outputs.mode == 'solve'
+        working-directory: operations/breckenridge
+        run: |
+          python -u - <<'PYTHON'
+          import json
+          import time
+          from datetime import datetime, timedelta, UTC
+          from pathlib import Path
+          import requests
+          from compare_inputs import source_url
+
+          primary = json.loads(Path("../../primary/summary.json").read_text())
+          cycle = datetime.fromisoformat(primary["cycle"])
+          # An inventory probe only. The solver independently checks all GRIB
+          # fields and never uses a different cycle, lead, height or product.
+          deadline = time.monotonic() + 480
+          while cycle.hour in (0, 12):
+              cutoff = datetime.now(UTC) + timedelta(minutes=3)
+              leads = [h["lead"] for h in primary["hours"]
+                       if datetime.fromisoformat(h["valid_time"]) > cutoff]
+              if not leads:
+                  break
+              url = source_url("rrfs80", cycle, min(leads)) + ".idx"
+              try:
+                  with requests.get(url, stream=True, timeout=8) as response:
+                      if response.status_code != 404:
+                          break
+              except requests.RequestException:
+                  break
+              if time.monotonic() + 45 > deadline:
+                  break
+              print("Waiting for the first usable RRFS lead", min(leads), cycle.isoformat())
+              time.sleep(45)
+          PYTHON
       - name: Run the original comparison plus 50 m and height-adjusted HRRR mass
         if: steps.plan.outputs.mode == 'solve'
         id: solve
         run: |
           code=0
           python -u operations/breckenridge/compare_generate.py --data primary --out extra.json --grids grids || code=$?
-          if [[ "$code" == 75 && "$GITHUB_EVENT_NAME" != push ]]; then
+          if [[ "$code" == 75 && "$GITHUB_REF" == refs/heads/main ]]; then
             echo '::warning::Matched guidance not available. Refreshing prior verification only.'
             echo 'mode=unavailable' >> "$GITHUB_OUTPUT"
             exit 0
@@ -64,7 +101,7 @@ jobs:
           if [[ "$code" != 0 ]]; then exit "$code"; fi
           python operations/breckenridge/compare_ledger.py assemble --data primary --extra extra.json --grids grids --out issue.json
           jq '{cycle,generated_at,gaps,experiment_gaps,station_hours:(.pairs|length),eight_way:([.pairs[]|select(.hrrr80_50 and .hrrr_profile)]|length)}' issue.json
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
             jq -e '(.pairs|length)>0 and all(.pairs[]; .hrrr80_50 and .hrrr_profile)' issue.json
           fi
           echo 'mode=solve' >> "$GITHUB_OUTPUT"
@@ -85,7 +122,7 @@ jobs:
           if-no-files-found: error
           retention-days: 3
       - name: Check the review page with real forecasts and station feeds
-        if: github.event_name == 'push'
+        if: github.ref != 'refs/heads/main'
         run: |
           curl --fail --retry 3 --silent --show-error -L https://raw.githubusercontent.com/Austfi/mountain_windninja/breck-wind-trial/ledger.json.gz -o prior.gz
           python operations/breckenridge/compare_ledger.py report --prior prior.gz --issue issue.json --published-at "$(date -u +%FT%TZ)" --out test-report
@@ -94,7 +131,7 @@ jobs:
           python operations/breckenridge/trial_browser.py --card test-report/scorecard.json
   publish:
     needs: forecast
-    if: github.repository == 'Austfi/mountain_windninja' && github.ref == 'refs/heads/main' && github.event_name != 'push' && needs.forecast.outputs.mode != 'complete'
+    if: github.repository == 'Austfi/mountain_windninja' && github.ref == 'refs/heads/main' && needs.forecast.outputs.mode != 'complete'
     permissions:
       contents: write
     runs-on: ubuntu-24.04
@@ -126,7 +163,7 @@ jobs:
           if-no-files-found: error
   check-live:
     needs: [forecast, publish]
-    if: needs.forecast.outputs.mode == 'solve' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'push')
+    if: needs.forecast.outputs.mode == 'solve' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'push')
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     steps:
