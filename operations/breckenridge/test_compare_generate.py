@@ -12,8 +12,71 @@ import numpy as np
 import compare_generate as c
 
 
+class NativeGridTest(unittest.TestCase):
+    def test_native_crop_and_true_bearings(self):
+        valid = datetime(2026, 12, 24, 14, tzinfo=UTC)
+        s = np.full((482, 482), 7.5)
+        d = np.full_like(s, 290)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "landscape.tif").write_bytes(b"same terrain")
+            for tag, mesh in (
+                ("hrrr80", 100),
+                ("hrrr80_50", 50),
+                ("hrrr_profile", 100),
+            ):
+                side = 14400 // mesh + 1
+                full = c.from_origin(398100, 4362800 + side * mesh, mesh, mesh)
+                rows, cols = np.indices((side, side))
+                area = 10000 // mesh
+                speeds = 10 + rows * 0.1 + cols * 0.01
+
+                def execute(cmd, mesh=mesh, speeds=speeds, full=full, **kwargs):
+                    directory = root / Path(cmd[-2]).name
+                    cfg = (directory / "run.cfg").read_text()
+                    self.assertIn(f"mesh_resolution = {mesh}.0", cfg)
+                    self.assertIn("input_wind_height = 80.0", cfg)
+                    self.assertIn("output_wind_height = 10.0", cfg)
+                    self.assertIn("momentum_flag = false", cfg)
+                    self.assertEqual(
+                        (directory / "landscape.tif").read_bytes(), b"same terrain"
+                    )
+                    out = directory / "out"
+                    c.g.ascii_grid(out / "mock_vel.asc", speeds, full)
+                    c.g.ascii_grid(out / "mock_ang.asc", np.zeros_like(speeds), full)
+                    return c.subprocess.CompletedProcess(cmd, 0, stdout="")
+
+                with (
+                    self.subTest(tag=tag),
+                    patch.object(c.subprocess, "run", side_effect=execute),
+                ):
+                    t, mph, deg, _, audit = c.g.solve(
+                        root, valid, s, d, False, input_height=80, tag=tag
+                    )
+                    self.assertEqual(t, c.from_origin(400300, 4375000, mesh, mesh))
+                    self.assertEqual(mph.shape, (area, area))
+                    offset = 2200 // mesh
+                    expected = speeds[
+                        offset + 1 : offset + area + 1, offset : offset + area
+                    ]
+                    np.testing.assert_allclose(mph, expected, atol=1e-5)
+                    # A wind from grid north is just west of true north here.
+                    self.assertTrue(np.all((deg > 359) & (deg < 359.5)))
+                    self.assertEqual(audit, [])
+
+    def test_fine_or_profile_only_with_mass_80m(self):
+        for tag in c.EXPERIMENTS:
+            for momentum, height in ((True, 80), (False, 10)):
+                with self.assertRaisesRegex(ValueError, "Unrecognized solver input"):
+                    c.g.solve(
+                        None, None, None, None, momentum, input_height=height, tag=tag
+                    )
+
+
 class ComparisonTest(unittest.TestCase):
     def setUp(self):
+        # Simulated failures should not emit annotations on real workflow runs.
+        self.enterContext(patch.object(c, "print", create=True))
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         root = Path(scratch.name)
@@ -74,11 +137,18 @@ class ComparisonTest(unittest.TestCase):
         self.get = self.enterContext(
             patch.object(c.compare_inputs, "get_field", side_effect=self.field)
         )
+        self.profile = self.enterContext(
+            patch.object(c.compare_profile, "get_field", side_effect=self.profile_field)
+        )
         self.solve = self.enterContext(
             patch.object(c.g, "solve", side_effect=self.solution)
         )
 
-    def field(self, model, cycle, lead):
+    def field(self, model, cycle, lead, *, native=None):
+        if native is not None:
+            self.assertEqual(model, "hrrr80")
+            self.assertEqual(native, {})
+            native["lead"] = lead
         mass = model in c.MASS
         keys = ("UGRD", "VGRD") if mass else ("WIND", "WDIR")
         return (
@@ -102,13 +172,63 @@ class ComparisonTest(unittest.TestCase):
             },
         )
 
+    def profile_field(self, cycle, lead, landscape, native, anchor):
+        self.assertEqual(native, {"lead": lead})
+        self.assertEqual(landscape.read_bytes(), b"terrain")
+        s, d, source = anchor
+        self.assertEqual(source["model"], "hrrr80")
+        return (
+            s + 1,
+            d,
+            dict(
+                source,
+                model="hrrr_profile",
+                anchor="hrrr80",
+                method="dem80-linear-650-625-600-v1",
+                url=source["url"].replace("wrfsfcf", "wrfprsf"),
+                held_native_frac=0.53,
+                capped_frac=0.01,
+                capped_max_m=90.0,
+                fields={
+                    name: {
+                        "byte_range": [ix * 10, ix * 10 + 9],
+                        "sha256": c.g.sha(name.encode()),
+                        "grid_relative": True,
+                    }
+                    for ix, name in enumerate(
+                        ["HGT_surface"]
+                        + [
+                            f"{key}_{level}"
+                            for level in (650, 625, 600)
+                            for key in ("HGT", "UGRD", "VGRD")
+                        ]
+                    )
+                },
+            ),
+        )
+
     def solution(self, root, valid, speed, direction, momentum, *, input_height, tag):
         self.assertIs(momentum, False)
         self.assertEqual(input_height, 80)
-        self.assertIn(tag, c.MASS)
+        self.assertIn(tag, (*c.MASS, *c.EXPERIMENTS))
+        if tag == "hrrr80_50":
+            self.assertTrue(np.all(speed == 4.4704))
+            grid = (
+                np.arange(40000, dtype=float).reshape((200, 200)) * 0.005 + valid.hour
+            )
+            return (
+                c.FINE_GRID,
+                grid,
+                np.full_like(grid, 250.9),
+                c.g.sha(tag.encode()),
+                [],
+            )
         grid = np.arange(10000, dtype=float).reshape((100, 100)) * 0.01 + valid.hour
         if tag == "rrfs80":
             grid += 0.3
+        if tag == "hrrr_profile":
+            self.assertTrue(np.all(speed == 5.4704))
+            grid += 1.36
         return c.GRID, grid, np.full_like(grid, 340.2), c.g.sha(tag.encode()), []
 
     def test_six_complete_leads(self):
@@ -117,8 +237,9 @@ class ComparisonTest(unittest.TestCase):
         self.verify.assert_called_once_with(self.data, persist=False)
         self.terrain.assert_called_once()
         self.land.assert_called_once()
-        self.assertEqual(self.solve.call_count, 12)
+        self.assertEqual(self.solve.call_count, 24)
         self.assertEqual(self.get.call_count, 18)
+        self.assertEqual(self.profile.call_count, 6)
         self.assertEqual(before, {p: p.read_bytes() for p in self.data.rglob("*.json")})
         report = json.loads(self.out.read_text())
         self.assertEqual([h["lead"] for h in report["hours"]], list(range(3, 9)))
@@ -130,29 +251,100 @@ class ComparisonTest(unittest.TestCase):
         self.assertEqual(site["hrrr80"], {"mph": 50.41, "from_deg_true": 340.2})
         self.assertEqual(site["rrfs80"]["mph"], 50.71)
         self.assertEqual(site["nbm"], {"mph": 10.0, "from_deg_true": 269.3})
-        self.assertEqual(len(list(self.grids.glob("*.asc"))), 24)
+        self.assertEqual(site["hrrr80_50"], {"mph": 79.41, "from_deg_true": 250.9})
+        self.assertEqual(site["hrrr_profile"]["mph"], 51.77)
+        self.assertEqual(
+            h["outputs"]["hrrr80_50"]["indices"],
+            {"CABP6": 11482, "CABP8": 20697, "CAHSB": 19716},
+        )
+        self.assertEqual(
+            h["outputs"]["hrrr_profile"]["indices"],
+            {"CABP6": 2841, "CABP8": 5148, "CAHSB": 4958},
+        )
+        self.assertEqual(len(list(self.grids.glob("*.asc"))), 48)
         for hour in report["hours"]:
-            for row in hour["outputs"].values():
+            self.assertEqual(hour["experiment_gaps"], {})
+            self.assertEqual(
+                hour["sources"]["hrrr80_50"],
+                dict(hour["sources"]["hrrr80"], model="hrrr80_50"),
+            )
+            for model, row in hour["outputs"].items():
+                mesh = 50 if model == "hrrr80_50" else 100
+                self.assertEqual(row["mesh_m"], mesh)
+                self.assertEqual(row["input_height_m"], 80)
+                self.assertEqual(row["output_height_m"], 10)
                 for key in ["speed", "direction"]:
-                    c.qa.read_asc(
+                    values = c.qa.read_asc(
                         self.grids / row[key + "_file"],
                         row[key + "_sha256"],
                         400300,
                         4365000,
+                        mesh_m=mesh,
                     )
+                    self.assertEqual(len(values), (10000 // mesh) ** 2)
 
     def test_unavailable_drops_whole_lead(self):
-        def missing(model, cycle, lead):
+        def missing(model, cycle, lead, **kwargs):
             if model == "rrfs80" and lead == 5:
                 raise c.compare_inputs.FieldUnavailable("do not expose request details")
-            return self.field(model, cycle, lead)
+            return self.field(model, cycle, lead, **kwargs)
 
         self.get.side_effect = missing
         c.run(self.data, self.out)
         result = json.loads(self.out.read_text())
         self.assertEqual(result["gaps"], [{"lead": 5, "reason": "rrfs80_unavailable"}])
         self.assertEqual([h["lead"] for h in result["hours"]], [3, 4, 6, 7, 8])
-        self.assertEqual(self.solve.call_count, 10)
+        self.assertEqual(self.solve.call_count, 20)
+
+    def test_optional_failure_isolated_by_lead_and_model(self):
+        def altered(cycle, lead, *args):
+            if lead == 3:
+                raise c.compare_inputs.FieldUnavailable("sensitive network error")
+            s, d, source = self.profile_field(cycle, lead, *args)
+            if lead == 5:
+                source["lead"] += 1
+            return s, d, source
+
+        def fail_fine(*args, **kwargs):
+            t, *rest = self.solution(*args, **kwargs)
+            if kwargs["tag"] == "hrrr80_50" and args[1].hour == 23:
+                t = c.GRID
+            return t, *rest
+
+        self.profile.side_effect = altered
+        self.solve.side_effect = fail_fine
+        c.run(self.data, self.out, self.grids)
+        got = json.loads(self.out.read_text())
+        self.assertNotIn("sensitive", self.out.read_text())
+        self.assertEqual(len(got["hours"]), 6)
+        self.assertFalse(got["gaps"])
+        skipped = {
+            3: {"hrrr_profile": "unavailable"},
+            4: {"hrrr80_50": "invalid"},
+            5: {"hrrr_profile": "invalid"},
+        }
+        for h in got["hours"]:
+            omitted = skipped.get(h["lead"], {})
+            expected = set(c.MASS + c.EXPERIMENTS).difference(omitted)
+            self.assertEqual(h["experiment_gaps"], omitted)
+            self.assertEqual(set(h["outputs"]), expected)
+            self.assertEqual(set(h["sources"]), expected | {"nbm"})
+            for row in h["stations"].values():
+                self.assertEqual(set(row), expected | {"nbm"})
+        self.assertEqual(len(list(self.grids.glob("*.asc"))), 42)
+
+    def test_duplicate_profile_output_is_excluded(self):
+        def duplicate(*args, **kwargs):
+            if kwargs["tag"] == "hrrr_profile":
+                kwargs["tag"] = "hrrr80"
+            return self.solution(*args, **kwargs)
+
+        self.solve.side_effect = duplicate
+        c.run(self.data, self.out, self.grids)
+        self.assertFalse(list(self.grids.glob("hrrr_profile*")))
+        for h in json.loads(self.out.read_text())["hours"]:
+            self.assertEqual(h["experiment_gaps"], {"hrrr_profile": "invalid"})
+            self.assertEqual(set(h["outputs"]), {"hrrr80", "rrfs80", "hrrr80_50"})
 
     def rejected(self):
         with self.assertRaises(ValueError):

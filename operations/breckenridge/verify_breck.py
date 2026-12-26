@@ -46,26 +46,33 @@ def digest(value):
     return isinstance(value, str) and bool(re.fullmatch("[a-f0-9]{64}", value))
 
 
-def numbers(a):
+def numbers(a, count=10000):
     return (
         isinstance(a, list)
-        and len(a) == 10000
+        and len(a) == count
         and all(type(v) in (int, float) and math.isfinite(v) for v in a)
     )
 
 
-def read_asc(path, expected, x, y):
+def read_asc(path, expected, x, y, *, mesh_m=100):
+    require(mesh_m in (50, 100), "Unsupported mesh")
+    size = 10000 // mesh_m
     raw = path.read_bytes()
     require(
         hashlib.sha256(raw).hexdigest() == expected, f"Checksum mismatch {path.name}"
     )
     lines = raw.decode("ascii").strip().splitlines()
-    require(len(lines) == 106, f"Not a 100-row ESRI grid: {path.name}")
+    require(len(lines) == size + 6, f"Not a {size}-row ESRI grid: {path.name}")
     fields = dict(
         (k.lower(), float(v)) for k, v in (line.split() for line in lines[:6])
     )
     expected_fields = dict(
-        ncols=100, nrows=100, xllcorner=x, yllcorner=y, cellsize=100, nodata_value=-9999
+        ncols=size,
+        nrows=size,
+        xllcorner=x,
+        yllcorner=y,
+        cellsize=mesh_m,
+        nodata_value=-9999,
     )
     require(
         all(abs(fields[k] - v) < 1e-5 for k, v in expected_fields.items()),
@@ -74,9 +81,9 @@ def read_asc(path, expected, x, y):
     cells = []
     for line in lines[6:]:
         row = [float(v) for v in line.split()]
-        require(len(row) == 100, f"Ragged grid {path.name}")
+        require(len(row) == size, f"Ragged grid {path.name}")
         cells.extend(row)
-    require(numbers(cells), f"Non-finite values {path.name}")
+    require(numbers(cells, size * size), f"Non-finite values {path.name}")
     prj = path.with_suffix(".prj").read_text()
     require(
         "UTM_Zone_13N" in prj and "WGS_1984" in prj,

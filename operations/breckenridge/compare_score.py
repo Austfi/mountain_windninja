@@ -1,7 +1,7 @@
 """Prospective comparison on the issue ledger's 30-day window.
 
 The caller supplies a single UTC cutoff, a station_verify feed per site and
-records for the complete comparison. No downloads or file writes happen here.
+records for the original and expanded comparisons. No downloads or file writes happen here.
 A score samples each station and valid hour once. Lead scores additionally
 condition on the issued forecast's lead, so their counts need not sum to n.
 """
@@ -13,7 +13,10 @@ from statistics import fmean
 import station_verify as sv
 
 MODELS = ("hrrr", "mass", "momentum", "hrrr80", "rrfs80", "nbm")
+EXPERIMENTS = ("hrrr80_50", "hrrr_profile")
+ALL_MODELS = (*MODELS, *EXPERIMENTS)
 CONTROL = "mass"
+EXPERIMENT_CONTROL = "hrrr80"
 EVENT_MPH = 30
 SECTORS = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
 SPEED_BINS = ("<15", "15–29", "30+")
@@ -137,7 +140,7 @@ def _reconcile(pair, feeds, now):
     return (station, valid), priority
 
 
-def _score(rows):
+def _score(rows, models=MODELS, control=CONTROL):
     matches = [p for p in rows if p["status"] == "matched"]
     direction = [
         p
@@ -145,19 +148,19 @@ def _score(rows):
         if p["observed"]["mph"] >= sv.DIRECTION_MIN
         and all(
             p[m]["mph"] > 0 and p[m]["from_deg_true"] is not None
-            for m in (*MODELS, "observed")
+            for m in (*models, "observed")
         )
     ]
-    vectors = [{m: sv.vector(p[m]) for m in (*MODELS, "observed")} for p in matches]
+    vectors = [{m: sv.vector(p[m]) for m in (*models, "observed")} for p in matches]
     vectors = [v for v in vectors if None not in v.values()]
     scores = {}
-    control = (
-        fmean(abs(p[CONTROL]["mph"] - p["observed"]["mph"]) for p in matches)
+    control_mae = (
+        fmean(abs(p[control]["mph"] - p["observed"]["mph"]) for p in matches)
         if matches
         else None
     )
     observed_events = sum(p["observed"]["mph"] >= EVENT_MPH for p in matches)
-    for model in MODELS:
+    for model in models:
         errors = [p[model]["mph"] - p["observed"]["mph"] for p in matches]
         mae = fmean(map(abs, errors)) if matches else None
         angles = [
@@ -178,12 +181,19 @@ def _score(rows):
             else None,
             "direction_mae_deg": round(fmean(angles), 2) if angles else None,
             "vector_rmse_mph": round(math.sqrt(fmean(squared)), 3) if squared else None,
-            "delta_mae_mph": round(mae - control, 3) if matches else None,
+            "delta_mae_mph": round(mae - control_mae, 3) if matches else None,
             "hit": hit,
             "miss": observed_events - hit,
             "false_alarm": len(predicted_events) - hit,
         }
     excluded = [p for p in rows if p["status"] != "matched"]
+    flags = Counter(flag for p in rows for flag in p["flags"])
+    # A missing experimental bearing reduces only the expanded sample.
+    for p in matches:
+        if "missing_model_direction" not in p["flags"] and any(
+            p[m]["mph"] > 0 and p[m]["from_deg_true"] is None for m in models
+        ):
+            flags["missing_model_direction"] += 1
     return {
         "n": len(matches),
         "n_direction": len(direction),
@@ -193,11 +203,15 @@ def _score(rows):
         "exclusion_reasons": dict(
             Counter(p["reason"] for p in excluded if p["reason"])
         ),
-        "flags": dict(Counter(flag for p in rows for flag in p["flags"])),
+        "flags": dict(flags),
     }
 
 
-def _group(rows, per_lead):
+def _group(rows, per_lead, models, control):
+    def score(subset):
+        return _score(subset, models, control)
+
+    joint = {s: {d: [] for d in SECTORS} for s in SPEED_BINS}
     speed = {label: [] for label in SPEED_BINS}
     direction = {sector: [] for sector in SECTORS}
     clean = []
@@ -212,20 +226,65 @@ def _group(rows, per_lead):
         else:
             clean.append(p)
         mph, bearing = p["observed"]["mph"], p["observed"]["from_deg_true"]
-        speed[SPEED_BINS[0 if mph < 15 else 1 if mph < EVENT_MPH else 2]].append(p)
+        band = SPEED_BINS[0 if mph < 15 else 1 if mph < EVENT_MPH else 2]
+        speed[band].append(p)
         if mph >= sv.DIRECTION_MIN and bearing is not None:
             sector = SECTORS[int((bearing + 22.5) // 45) % 8]
             direction[sector].append(p)
+            joint[band][sector].append(p)
     return {
-        "overall": _score(rows),
-        "clean": _score(clean),
+        "overall": score(rows),
+        "clean": score(clean),
         "by_lead": {
-            str(i): _score([p for p in per_lead if p["lead"] == i])
+            str(i): score([p for p in per_lead if p["lead"] == i])
             for i in sorted(set(range(1, 7)) | {p["lead"] for p in per_lead})
         },
-        "by_speed": {k: _score(v) for k, v in speed.items()},
-        "by_direction": {k: _score(v) for k, v in direction.items()},
+        "by_speed": {k: score(v) for k, v in speed.items()},
+        "by_direction": {k: score(v) for k, v in direction.items()},
+        "by_speed_direction": {
+            band: {sector: score(v) for sector, v in by_sector.items()}
+            for band, by_sector in joint.items()
+        },
     }
+
+
+def _cohort(selected, per_lead, models, control):
+    rows = [p for _, p in selected.values()]
+    leads = [p for _, p in per_lead.values()]
+    result = {"all": _group(rows, leads, models, control)}
+    for sid in sv.STATIONS:
+        result[sid] = _group(
+            [p for p in rows if p["station"] == sid],
+            [p for p in leads if p["station"] == sid],
+            models,
+            control,
+        )
+    return result
+
+
+def _consider(selected, per_lead, key, priority, p):
+    for table, index in ((selected, key), (per_lead, (*key, p["lead"]))):
+        if index not in table or priority < table[index][0]:
+            table[index] = (priority, p)
+
+
+def _expanded_priority(p, priority, valid, now):
+    """A supplemental issue never inherits the earlier six-way release time."""
+    if priority[0]:
+        return None
+    try:
+        issued = priority[2]
+        common = sv.utc(p.get("experimental_published_at") or p["published_at"])
+        for m in EXPERIMENTS:
+            sv.prediction(p[m])
+            arm = sv.utc((p.get("arm_published_at") or {}).get(m, sv.iso(common)))
+            if not issued <= arm <= common:
+                return None
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+    if common > now or common >= valid:
+        return None
+    return False, p["lead"], common
 
 
 def evaluate(pairs, feeds, now):
@@ -237,18 +296,20 @@ def evaluate(pairs, feeds, now):
     """
     sv.require(now.utcoffset() is not None, "A zoned evaluation time is required")
     snapshots = {sid: _snapshot(feed, now) for sid, feed in feeds.items()}
-    selected, per_lead = {}, {}
+    selected, per_lead, expanded, expanded_leads = {}, {}, {}, {}
     for p in pairs:
         key, priority = _reconcile(p, snapshots, now)
-        for table, index in ((selected, key), (per_lead, (*key, p["lead"]))):
-            if index not in table or priority < table[index][0]:
-                table[index] = (priority, p)
-    rows = [p for _, p in selected.values()]
-    leads = [p for _, p in per_lead.values()]
-    results = {"all": _group(rows, leads)}
-    for sid in sv.STATIONS:
-        results[sid] = _group(
-            [p for p in rows if p["station"] == sid],
-            [p for p in leads if p["station"] == sid],
-        )
-    return results
+        _consider(selected, per_lead, key, priority, p)
+        p["selected_experimental"] = False
+        # A newer six-way issue can win the original comparison without
+        # displacing a complete eight-way issue for that same station-hour.
+        common = _expanded_priority(p, priority, key[1], now)
+        if common is not None:
+            _consider(expanded, expanded_leads, key, common, p)
+    for _, p in expanded.values():
+        p["selected_experimental"] = True
+    result = _cohort(selected, per_lead, MODELS, CONTROL)
+    result["experimental"] = _cohort(
+        expanded, expanded_leads, ALL_MODELS, EXPERIMENT_CONTROL
+    )
+    return result
