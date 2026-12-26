@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#102e37">
+<title>30-day wind comparison · Breckenridge WindNinja</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}
+:root{--ink:#102e37;--muted:#48666e;--accent:#05685f;--line:#dae3e1}
+body{margin:0;background:#f3f6f4;color:var(--ink);font:15px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+a{color:var(--accent);text-underline-offset:3px}
+.shell{width:min(960px,94%);margin:auto}
+header{background:var(--ink);color:white}
+.mast,.title,.filters,nav,.when{display:flex;align-items:center;gap:12px}
+.mast{min-height:64px;font-weight:700}
+nav{margin-left:auto;gap:18px}
+nav a{color:#9be5ce;font-size:14px;white-space:nowrap;text-decoration:none}
+nav a:hover{text-decoration:underline}
+main{padding:24px 0 42px}
+.title{justify-content:space-between}
+h1,h2,p{margin:0}
+h1{font-size:clamp(23px,4vw,34px);line-height:1.2;letter-spacing:-.04em}
+h2{font-size:19px;letter-spacing:-.02em}
+.tag,label{font-size:12px;font-weight:750;letter-spacing:.07em;text-transform:uppercase;color:var(--accent)}
+p,small,footer{color:var(--muted);font-size:14px}
+p{margin-top:6px}
+section,details{background:white;border:1px solid var(--line);border-radius:15px;padding:18px;margin-top:16px;min-width:0}
+label{display:block;flex:1;min-width:0}
+select,button{display:block;font:600 15px system-ui;color:var(--ink);background:white;border:1px solid #afc4c1;border-radius:9px;padding:0 10px;min-height:44px;cursor:pointer}
+select{width:100%;margin-top:4px;text-overflow:ellipsis}
+button:disabled{opacity:.45;cursor:default}
+summary{font-weight:700;cursor:pointer}
+#stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+#stats strong{display:block;font-size:clamp(19px,3.6vw,27px);line-height:1.2;color:var(--accent);letter-spacing:-.025em}
+#stats small{display:block;margin-top:2px}
+#coverage,#samples,#cycle,#attempt,#range{font-size:13px}
+#scope{display:flex;align-items:center;gap:14px;margin-top:14px}
+#scope label{flex:0 1 230px}
+#context{flex:1;min-width:0;color:#17594c;font-weight:600;font-size:14px;padding-top:12px}
+#panels{display:flex;flex-direction:column}
+#panels.new #forecasts{order:-1}
+.filters{margin-bottom:14px}
+#freshness{display:flex;align-items:stretch;gap:12px;margin-top:12px}
+#freshness div{flex:1;border-left:3px solid #d39937;padding-left:11px}
+#freshness div[data-status=current]{border-color:#0b8475}
+#freshness span{display:block;font-weight:700;color:#85500b;font-size:14px}
+#freshness div[data-status=current] span{color:var(--accent)}
+#freshness small{display:block}
+.when{gap:6px;margin-top:6px}
+.when button{min-width:44px;font-size:21px}
+.when select{margin:0}
+table{border-collapse:collapse;width:100%;margin:10px 0;text-align:right}
+th,td{padding:8px 6px;border-bottom:1px solid var(--line)}
+th:first-child{text-align:left;padding-left:0}
+td:last-child,th:last-child{padding-right:0}
+thead{color:var(--muted);font-size:13px;line-height:1.25}
+th small,td small{display:block;font-weight:400;font-size:12px}
+#observed th,#observed td{color:var(--accent);background:#f0f9f6}
+#scores td:first-of-type{font-weight:700}
+.better{color:var(--accent)}
+.worse{color:#91520b}
+footer{padding:16px 0;line-height:1.9}
+footer a{display:inline-block;margin-right:14px}
+@media(max-width:620px){
+ .mast{gap:6px;font-size:14px;min-height:56px}.mast svg{width:31px}
+ nav{gap:10px}nav a{font-size:13px}
+ main{padding-top:16px}section,details{padding:13px;margin-top:12px}
+ #freshness{display:grid;gap:10px}#freshness div{display:grid;grid-template-columns:auto 1fr}
+ #freshness span{text-align:right}#freshness small{grid-column:1/-1}
+ #scope{gap:10px}#scope label{flex-basis:46%}#context{font-size:13px}
+ .filters{gap:8px}.filters label:first-child{flex:1.35}
+ select{font-size:16px;padding:0 4px}button{font-size:13px}
+ table{font-size:13px}th,td{padding:7px 2px}thead,th small,td small{font-size:11px}
+ p,small,footer,#coverage,#samples,#cycle,#attempt,#range{font-size:13px}
+ #stats small{font-size:12px}
+}
+@media(max-width:470px){
+ #scope{display:block}#context{padding-top:6px}
+ #scope label{display:flex;align-items:center;gap:12px}#scope select{flex:1;margin:0}
+ #values td{overflow-wrap:anywhere}#stats small{line-height:1.25}
+}
+@media(max-width:420px){.mast svg{display:none}.mast{font-size:13px}nav{gap:8px}nav a{font-size:12px}}
+@media(max-width:375px){section{padding:10px}table{font-size:12px}thead{font-size:10px}#stats small{font-size:11px}.filters select{font-size:14px}}
+</style>
+<script defer src="./trial.js"></script>
+</head>
+<body>
+<header><div class="shell mast">
+<svg width="44" height="33" viewBox="0 0 44 33" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M2 21 12 9l5 6L26 3l11 14M10 22l5-5 3 3 8-10 5 6"/>
+  <path stroke="#9be5ce" d="M4 26h21c8 0 6-5 12-5M11 31h16c6 0 8-5 15-5"/>
+</svg>
+Mountain WindNinja<nav><a href="./">Wind map</a><a href="verification.html">Verification</a></nav>
+</div></header>
+<main class="shell">
+<div class="title"><div><div class="tag">Breckenridge · Colorado</div><h1>30-day wind comparison</h1></div><button id="retry">Refresh</button></div>
+<p id="status" role="status">Checking for the latest report…</p>
+<noscript>Enable JavaScript to compare issued wind forecasts.</noscript>
+<div id="trial" hidden>
+<section aria-label="Trial progress">
+<div id="stats">
+<div><strong id="matched"></strong><small>Matched hours</small></div>
+<div><strong id="issuedCount"></strong><small>Issued hours</small></div>
+<div><strong id="cycles"></strong><small>Cycles</small></div>
+</div>
+<p id="coverage"></p><p id="range"></p>
+</section>
+<div id="scope">
+<label>Station<select id="station">
+<option value="all">All stations</option><option value="CABP6">Peak 6</option><option value="CABP8">Peak 8</option><option value="CAHSB">Horseshoe Bowl</option>
+</select></label>
+<div id="context" role="status"></div>
+</div>
+<div id="panels">
+<section id="comparison" aria-label="Forecast errors">
+<div class="filters">
+<label>Compare by<select id="group"></select></label>
+<label>Metric<select id="metric"><option value="speed">Speed</option><option value="direction">Direction</option><option value="events">30+ mph</option></select></label>
+</div>
+<h2 id="counts" aria-live="polite"></h2>
+<p id="samples"></p>
+<table aria-label="Errors and events on matched station-hours">
+<thead><tr id="measure"></tr></thead>
+<tbody id="scores"></tbody>
+</table>
+<p id="explanation"></p>
+</section>
+<section id="forecasts">
+<h2>Issued forecasts</h2>
+<p>Hourly wind in mph and direction from true north. Times are local to Breckenridge.</p>
+<div class="when">
+<button id="prev" aria-label="Earlier hour">‹</button>
+<select id="valid" aria-label="Valid hour"></select>
+<button id="next" aria-label="Later hour">›</button>
+</div>
+<p id="cycle"></p>
+<table id="values" aria-label="Issued forecasts and observed winds">
+<thead><tr id="sites"></tr></thead>
+<tbody id="observed"></tbody>
+<tbody id="issued"></tbody>
+</table>
+<p id="attempt"></p>
+</section>
+</div>
+<section>
+<h2>Station availability</h2>
+<p>Last usable wind at report time. A gap of three hours or more counts as stale.</p>
+<div id="freshness"></div>
+</section>
+<details>
+<summary>How the comparison works</summary>
+<p>One station-hour is one station at one valid hour. All six forecasts must be published before that hour begins. Verification waits until it ends and a station update arrives. Scores use the latest eligible cycle per station-hour. Lead comparisons keep one forecast per station-hour at that lead.</p>
+<p>Mass and Momentum are WindNinja solvers. The named model and height identify the input winds. WindNinja predicts wind 10 m above vegetation. The direct HRRR and NBM references use 10 m above ground.</p>
+<p>Speed groups and compass sectors use observed wind. Direction errors use the shorter angle around the compass with observed speed at least 5 mph and bearings from every model. Vector error includes calm winds and requires directions for all nonzero winds.</p>
+<p>BreckWx quality control removes missing wind and runs of at least 24 hours with both speed and gust at zero. Stricter QC drops even isolated double zeros. Sensor heights, icing and within-hour sampling remain uncertain. Nearby stations can sample the same storm.</p>
+</details>
+</div>
+<footer>
+<div>Observations from BreckWx · Vail Resorts via Synoptic Data</div>
+<a href="https://github.com/Austfi/mountain_windninja/tree/breck-wind-trial">Trial archive</a>
+<a href="https://raw.githubusercontent.com/Austfi/mountain_windninja/breck-wind-trial/daily.csv">daily.csv</a>
+<a href="https://raw.githubusercontent.com/Austfi/mountain_windninja/breck-wind-trial/pairs.csv">pairs.csv</a>
+<a id="source">Scorecard JSON</a>
+</footer>
+</main>
+</body>
+</html>

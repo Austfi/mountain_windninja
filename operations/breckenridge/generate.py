@@ -255,8 +255,15 @@ def ascii_grid(path, grid, transform):
     )
 
 
-def solve(root, valid, speed, direction, momentum):
+def solve(root, valid, speed, direction, momentum, *, input_height=10, tag=""):
+    check(
+        (input_height, tag) in {(10, ""), (80, "hrrr80"), (80, "rrfs80")}
+        and (not momentum or not tag),
+        "Unrecognized solver input",
+    )
     name = valid.strftime("%Y%m%d%H") + ("_momentum" if momentum else "_mass")
+    if tag:
+        name += "_" + tag
     run = root / name
     (run / "out").mkdir(parents=True)
     (run / "landscape.tif").write_bytes((root / "landscape.tif").read_bytes())
@@ -268,7 +275,7 @@ initialization_method = griddedInitialization
 input_speed_grid = /data/{name}/speed.asc
 input_dir_grid = /data/{name}/dir.asc
 input_speed_units = mps
-input_wind_height = 10.0
+input_wind_height = {input_height:.1f}
 units_input_wind_height = m
 diurnal_winds = false
 year = {valid.year}
@@ -425,6 +432,10 @@ def build(root, out, args):
         versions[image] = version.strip()
     z, dem_source = terrain(root)
     landscape = build_landscape(root / "breck.tif", root / "landscape.tif")
+    # Keep the precise raster used by the baseline. Unused slope/aspect
+    # bands may round differently across CPUs even on identical terrain.
+    (out / "files").mkdir(parents=True, exist_ok=True)
+    (out / "files/landscape.tif").write_bytes((root / "landscape.tif").read_bytes())
     print("Surface", landscape)
     # Each runner has four logical CPUs. No job may mix cycles or reuse another hour's files.
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -462,7 +473,7 @@ def emit(
     out, cycle, results, momentum, replay, z, dem_source, landscape, now, version, image
 ):
     dest = out / "files"
-    dest.mkdir(parents=True)
+    dest.mkdir(parents=True, exist_ok=True)
     hours = []
     trace = []
     grid = None

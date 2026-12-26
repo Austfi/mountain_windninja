@@ -363,7 +363,7 @@ def verify(root, previous=None, *, momentum=False, replay=False):
     )
 
 
-def verify_pair(root, previous=None, replay=False):
+def verify_pair(root, previous=None, replay=False, *, persist=True):
     mass = verify(root, previous, replay=replay)
     foam = verify(root / "momentum", previous, momentum=True, replay=replay)
     a, b = [
@@ -382,6 +382,12 @@ def verify_pair(root, previous=None, replay=False):
         "generated_at",
     ):
         require(a[key] == b[key], "Inputs differ: " + key)
+    raster = root / "files/landscape.tif"
+    if raster.exists():
+        require(
+            hashlib.sha256(raster.read_bytes()).hexdigest() == a["landscape"]["sha256"],
+            "Comparison terrain checksum mismatch",
+        )
     for m, n in zip(a["hours"], b["hours"], strict=True):
         require(
             all(
@@ -401,6 +407,8 @@ def verify_pair(root, previous=None, replay=False):
             and m["config_sha256"] != n["config_sha256"],
             "Solvers share results",
         )
+    if not persist:
+        return mass, foam
     for path, obj in [(root, mass), (root / "momentum", foam)]:
         (path / "summary.json").write_text(
             json.dumps(obj, allow_nan=False, indent=2) + "\n"
